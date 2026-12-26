@@ -124,13 +124,23 @@ finite-difference vy for decisions, and (noisy mode, default for --replay)
 measured dropout/ring-visibility rates. `--replay` runs run 17's actual
 hoop stream; `--clean` is the deterministic mode.
 
-Acceptance vs reality: conditioned on surviving the first ring, sim thread
-totals average **1.7 — exactly matching** the real ring-1-threading runs
-(1, 2, 2). Unconditionally the sim is deadlier (median 0, max ~6 vs
-reality's lucky 9): the game's deterministic start sequence lands ring 1
-at a favourable phase 3/4 times, which a seed-phase sweep can't know, and
-the extraction's per-ring timing carries some error. The bias direction is
-safe — a policy that threads in-sim should thread live.
+Acceptance vs live runs: the sim is **deadlier than the game**. Conditioned
+on at least one thread, baseline-policy sim totals average 1.7; the four
+traced live runs scored 2, 2, 9 and 1 threads (mean 3.5). Unconditionally
+the sim median is 0. An earlier version of this section said 1.7 matched
+the live runs exactly; that compared different conditions, and runs 16 and
+17 passed under ring 1 instead of threading it.
+
+The baseline bob also runs deeper in the sim than in run 17's trace:
+
+| p10/p50/p90, px | sim | run 17 |
+|---|---|---|
+| bob bottoms | 134/138/142 | 103/121/139 |
+| bob apexes | 71/92/95 | 66/90/97 |
+
+So sim scores rank policies on the replayed stream; they don't predict live
+scores. The planner was tuned on that same stream, so its sim gain needs a
+live run to confirm.
 
 ## The phase-locked planner (#61, built 2026-07-11, opt-in `--planner`)
 
