@@ -1,5 +1,6 @@
 import argparse
 import csv
+import math
 import sys
 import time
 from collections import deque
@@ -186,9 +187,6 @@ ANCHOR_SCORE_DY = 40           # score crop top, relative to the prompt y
 ANCHOR_SCORE_W = 50            # wide enough for ~3 digits before "PTS"
 ANCHOR_SCORE_H = 16
 
-# Where to click in the play area (Flappy Bird usually accepts clicks
-# anywhere in the play region). Center of the 'play' region by default.
-
 
 def _anchored_play_region(bx, by, win_w, win_h):
     """Play crop derived from the PLAY GAME prompt centre (bx, by), clamped to
@@ -272,6 +270,127 @@ def _read_score(anchor, win_left, win_top, win_w, win_h):
     return _read_pts(crop)
 
 
+class FlapPolicy:
+    """Decides, poll by poll, whether to flap and why (#60, #61).
+
+    The bob is bigger than the hole, so coast THROUGH a ring rather than
+    hover: when a hoop's leading edge nears and the avatar is low in its bob,
+    fire ONE timed launch flap, then suppress hover flaps for COAST_S so the
+    slow descent carries it through the hole (flapping only to stay off the
+    bottom edge). Between rings, hover the centred bob.
+
+    sim.py drives this same class, so what the simulator scores is what plays.
+    """
+
+    def __init__(self, dyn=None, planner: bool = False) -> None:
+        self.dyn = dyn          # fitted Dynamics, or None for hand-tuned timing
+        self.planner = planner  # needs dyn
+        self.last_click = -math.inf
+        self.coast_until = 0.0  # suppress hover flaps until here (timed coast through a hole)
+        self.proj: RingProjector | None = None  # created at the first ring detection
+
+    def decide(self, now, fly_x, fly_y, fly_vy, gap, target_y,
+               play_height) -> tuple[bool, str, bool]:
+        """(flap, where, is_launch). `gap` is (top, bottom, left_x, right_x) or
+        None; `where` names the branch that decided."""
+        if self.planner:
+            return self._decide_planned(now, fly_x, fly_y, fly_vy, gap, target_y, play_height)
+        gap_top, gap_bottom, gap_left_x, gap_right_x = gap or (None,) * 4
+        # The launch-flap decision: the fitted model when active, else the
+        # hand-tuned phase-timing heuristic. Both gate on the coast window so a
+        # launch isn't re-fired mid-coast.
+        if self.dyn is not None:
+            launch = should_flap_now(fly_x, fly_y, gap_left_x, gap_right_x,
+                                     gap_top, gap_bottom, self.dyn)
+        else:
+            center = (gap_top + gap_bottom) // 2 if gap is not None else None
+            launch = timed_flap_due(fly_x, fly_y, gap_left_x, center)
+        # The phase-timed LAUNCH wins first — it fires in the same low-in-the-
+        # bob zone as the floor rescue, and if floor preempts it (run 16: floor
+        # 22 vs model 2) the launch is starved and never sets the coast, so the
+        # avatar over-lifts into the next crossing and clips the top. The launch
+        # also flaps UP, so it's a floor-safe choice; floor backstops the polls
+        # where no launch is due (still beats coast, so a held coast / detection
+        # gap can't sink the avatar — the 2026-06-17 sink death).
+        if launch and now >= self.coast_until:
+            return True, "model" if self.dyn is not None else "timed", True
+        if floor_rescue_due(fly_y, fly_vy, play_height):
+            return True, "floor", False
+        if now < self.coast_until:
+            return self._coast_rescue(fly_y, fly_vy, gap_bottom, play_height), "coast", False
+        # Model path flaps AT the bob bottom (no margin) so the apex centres
+        # on the hole; the +FLAP_MARGIN delayed the flap ~6px, letting the
+        # floor rescue preempt the hover on HIGHER green rings and anchor the
+        # apex low (run 17 clipped a green ring's bottom, apex 88 vs centre
+        # 73). The hand-tuned path keeps its margin.
+        hover_margin = 0 if self.dyn is not None else FLAP_MARGIN
+        where = f"gap=[{gap_top}..{gap_bottom}]" if gap is not None else "hover"
+        return fly_y > target_y + hover_margin, where, False
+
+    def _decide_planned(self, now, fly_x, fly_y, fly_vy, gap, target_y,
+                        play_height) -> tuple[bool, str, bool]:
+        """The #61 phase-locked path."""
+        if gap is not None:
+            gap_top, gap_bottom, gap_left_x, gap_right_x = gap
+            if self.proj is None:
+                self.proj = RingProjector(fly_x, self.dyn.approach_speed)
+            self.proj.update(now, gap_left_x, gap_right_x, gap_top, gap_bottom)
+        ring = self.proj.get(now) if self.proj is not None else None
+        left_x, right_x, top, bottom = ring or (None,) * 4
+        # vy across the click stall reads near-zero garbage — the
+        # planner must not trust it (VY_BLACKOUT_S).
+        since_click = now - self.last_click
+        vy = None if since_click < VY_BLACKOUT_S else fly_vy
+        flap, mode, floor_frac = plan_flap(
+            fly_y, vy, left_x, right_x, top, bottom, fly_x, play_height, self.dyn,
+            speed=self.proj.speed() if self.proj is not None else None)
+        # Echo suppression: right after the stall the trigger conditions
+        # re-read true while the fresh bob is still near its flap point —
+        # don't re-flap it.
+        echo_clear = since_click >= ECHO_SUPPRESS_S
+        # Floor gets the echo treatment too: right after a deep (setup)
+        # flap the position still reads below the bound and the
+        # stall-spanning vy is garbage — an ungated check re-flaps the
+        # fresh bob. A genuinely continued sink re-arms via fresh
+        # positive vy. During an under-dodge the floor runs
+        # POSITIONAL-ONLY (its lookahead fires ~15px above the bound —
+        # exactly the dodge bob's band clearance).
+        floor_ok = echo_clear or (vy is not None and vy > 50)
+        floor_vy = None if mode == "dodge_under" else vy
+        if flap and mode == "launch" and now >= self.coast_until:
+            return True, "launch", True
+        if floor_ok and floor_rescue_due(fly_y, floor_vy, play_height,
+                                         frac=floor_frac or 0.70):
+            return True, "floor", False
+        if now < self.coast_until:
+            return self._coast_rescue(fly_y, fly_vy, bottom, play_height), "coast", False
+        if flap:
+            return echo_clear, mode, False
+        if ring is None:
+            # nothing to plan against (pre-first-ring / stale ring):
+            # natural cycle on the held/default target
+            return fly_y > target_y and echo_clear, "hover", False
+        return False, "wait", False
+
+    def _coast_rescue(self, fly_y, fly_vy, gap_bottom, play_height) -> bool:
+        # Descending-only rescue — see coast_rescue_due for why the
+        # descent gate matters (ascent-blind rescue over-lifts the fresh
+        # launch into the top rim; run 16's death signature).
+        floor = (gap_bottom - COAST_RESCUE_PX) if gap_bottom is not None \
+            else (play_height - 25)
+        return coast_rescue_due(fly_y, fly_vy, floor)
+
+    def can_click(self, now) -> bool:
+        return now - self.last_click >= MIN_CLICK_INTERVAL
+
+    def clicked(self, at, is_launch: bool = False) -> None:
+        """Call only when a click went out: a coast started on a rate-limited
+        (blocked) launch has no lift, and the avatar sinks below the hole."""
+        self.last_click = at
+        if is_launch:
+            self.coast_until = at + COAST_S
+
+
 def run():
     parser = argparse.ArgumentParser(description="Catching (Flappy) minigame bot")
     parser.add_argument(
@@ -328,20 +447,15 @@ def run():
                   "catching-extract-fly).")
         db = open_db(CATCH_DB_PATH)
         started_at = time.time()
-        # Mutable so the finally below sees the running count even though
-        # _run_inner's loop only exits by exception (failsafe / Ctrl-C).
-        # final_score is the max PTS read during the run (None if unread).
-        stats = {"n_flaps": 0, "end_reason": "process_exit", "final_score": None,
-                 "_trace_file": None}
+        bot = CatchingBot(db, session_started, code_commit)
         try:
-            _run_inner(session_started, db, code_commit, stats,
-                       save_frames=save_frames, trace=trace,
-                       use_model=use_model, use_planner=use_planner)
+            bot.play(save_frames=save_frames, trace=trace,
+                     use_model=use_model, use_planner=use_planner)
         except KeyboardInterrupt:
-            stats["end_reason"] = "keyboard_interrupt"
+            bot.end_reason = "keyboard_interrupt"
             raise
         except Exception as e:  # FailSafeException (corner-slam) and any crash
-            stats["end_reason"] = type(e).__name__
+            bot.end_reason = type(e).__name__
             raise
         finally:
             log_run(
@@ -349,17 +463,17 @@ def run():
                 session_started=session_started,
                 attempt_idx=1,
                 ended_at=datetime.now().isoformat(timespec="seconds"),
-                n_flaps=stats["n_flaps"],
+                n_flaps=bot.n_flaps,
                 duration_s=round(time.time() - started_at, 1),
-                end_reason=stats["end_reason"],
-                final_score=stats["final_score"],
+                end_reason=bot.end_reason,
+                final_score=bot.final_score,
                 min_click_interval=MIN_CLICK_INTERVAL,
                 flap_margin=FLAP_MARGIN,
                 hover_frac=DEFAULT_HOVER_FRAC,
                 code_commit=code_commit,
             )
-            if stats.get("_trace_file") is not None:
-                stats["_trace_file"].close()  # flushes the buffered trace
+            if bot.trace_file is not None:
+                bot.trace_file.close()  # flushes the buffered trace
             db.close()
             # Tracked DB — other machines get the data via `git pull`.
             commit_file_if_changed(
@@ -369,388 +483,305 @@ def run():
             )
 
 
-def _run_inner(session_started, db, code_commit, stats, save_frames=False,
-               trace=False, use_model=False, use_planner=False):
-    print(f"Catching bot starting — tracking window {WINDOW_TITLE!r}. Move mouse to a corner to abort.")
-    time.sleep(2)
+class GameOver(Exception):
+    """The attempt ended and said why; leaves the poll loop."""
 
-    # Predictive flap timer (#60): only active when --model is set AND a fitted
-    # dynamics file exists, else the hand-tuned timed_flap_due drives the launch
-    # (so a missing/half-baked model can't regress the working ~2-hoop play).
-    dyn = load_dynamics(DYNAMICS_PATH) if use_model else None
-    if use_model and dyn is None:
-        print(f"--model set but no fitted dynamics at {DYNAMICS_PATH.name} — "
-              "using the hand-tuned phase timing. Fit a --trace run first.")
-    elif dyn is not None:
-        print(f"Predictive flap timer ON: g={dyn.gravity:.0f} "
-              f"flap_vy={dyn.flap_vy:.0f} approach={dyn.approach_speed:.0f}")
-    planner = use_planner and dyn is not None
-    proj = None   # RingProjector, created at the first ring detection (#61)
-    if planner:
-        print("Phase-locked planner ON (#61): setup->launch alignment, "
-              "side-dodges, live speed tracking.")
 
-    frames_dir = None
-    last_frame_save = 0.0
-    frame_idx = 0
-    stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    if save_frames:
-        frames_dir = _HERE / "assets" / "captures" / f"botrun_{stamp}"
-        frames_dir.mkdir(parents=True, exist_ok=True)
-        print(f"Saving frames to {frames_dir} (--save-frames)")
+class CatchingBot:
+    """One attempt: start the game, flap through it, log it."""
 
-    # Dense trajectory trace (--trace): one CSV row per in-game poll, written
-    # at the end of the loop where the detector state + flap decision are all
-    # known. Buffered file writes; flushed by the finally on exit.
-    trace_writer = trace_file = None
-    trace_t0 = time.time()
-    if trace:
-        TRACES_DIR.mkdir(parents=True, exist_ok=True)
-        trace_path = TRACES_DIR / f"trace_{stamp}.csv"
-        trace_file = open(trace_path, "w", newline="")
-        trace_writer = csv.writer(trace_file)
-        trace_writer.writerow(TRACE_COLUMNS)
-        # run()'s finally closes this on EVERY exit path (return / Ctrl-C /
-        # failsafe), flushing the buffer — so no per-poll flush is needed.
-        stats["_trace_file"] = trace_file
-        print(f"Tracing trajectory to {trace_path} (--trace)")
+    def __init__(self, db, session_started: str, code_commit: str | None) -> None:
+        self.db = db
+        self.session_started = session_started
+        self.code_commit = code_commit
+        self.policy = FlapPolicy()
+        # Read by run() when the attempt ends, however it ends.
+        self.n_flaps = 0
+        self.end_reason = "process_exit"
+        self.final_score: int | None = None  # max PTS read during the run
+        self.trace_file = None
 
-    last_click_time = 0.0
-    prev_fly: tuple[int, float] | None = None  # (fly_y, wall_clock) of last detected frame, for velocity
-    last_fly_time = 0.0       # wall-clock of the last fly detection (game-over bail)
-    last_motion_time = 0.0    # wall-clock the sprite last moved (motionless game-over)
-    game_running = False      # confirmed a REAL game (prompt gone + fly moving)
-    anchor = None             # PLAY GAME prompt centre; anchors the play crop (#60)
-    start_attempts = 0        # consecutive PLAY-GAME clicks with no game starting
-    last_start_click = 0.0    # wall-clock of the last PLAY GAME click
-    last_score_sample = 0.0   # wall-clock of the last throttled score read
-    last_score = None         # most recent PTS read, logged per flap
-    last_gap_center = None     # last detected hoop centre; held over detection gaps
-    coast_until = 0.0          # suppress hover flaps until here (timed coast through a hole)
-    recent_fly_y: deque[int] = deque(maxlen=START_MOTION_FRAMES)  # for the start-motion gate
-    while True:
+        self.game_running = False      # confirmed a REAL game (prompt gone + fly moving)
+        self.anchor: tuple[int, int] | None = None  # PLAY GAME prompt centre; anchors the play crop (#60)
+        self.start_attempts = 0        # consecutive PLAY-GAME clicks with no game starting
+        self.last_start_click = 0.0    # wall-clock of the last PLAY GAME click
+        self.recent_fly_y: deque[int] = deque(maxlen=START_MOTION_FRAMES)  # for the start-motion gate
+        self.prev_fly: tuple[int, float] | None = None  # (fly_y, wall_clock) of last detected frame, for velocity
+        self.last_fly_time = 0.0       # wall-clock of the last fly detection (game-over bail)
+        self.last_motion_time = 0.0    # wall-clock the sprite last moved (motionless game-over)
+        self.last_gap_center: int | None = None  # last detected hoop centre; held over detection gaps
+        self.last_score_sample = 0.0   # wall-clock of the last throttled score read
+        self.last_score: int | None = None  # most recent PTS read, logged per flap
+        self.trace_writer = None
+        self.trace_t0 = 0.0
+        self.frames_dir: Path | None = None
+        self.last_frame_save = 0.0
+        self.frame_idx = 0
+
+    def play(self, save_frames=False, trace=False, use_model=False,
+             use_planner=False) -> None:
+        print(f"Catching bot starting — tracking window {WINDOW_TITLE!r}. Move mouse to a corner to abort.")
+        time.sleep(2)
+        self.policy = self._load_policy(use_model, use_planner)
+        stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        if save_frames:
+            self.frames_dir = _HERE / "assets" / "captures" / f"botrun_{stamp}"
+            self.frames_dir.mkdir(parents=True, exist_ok=True)
+            print(f"Saving frames to {self.frames_dir} (--save-frames)")
+        self.trace_t0 = time.time()
+        if trace:
+            self._open_trace(TRACES_DIR / f"trace_{stamp}.csv")
+        try:
+            while True:
+                self._poll()
+        except GameOver:
+            pass
+
+    def _load_policy(self, use_model: bool, use_planner: bool) -> FlapPolicy:
+        """Predictive flap timer (#60): only active when --model is set AND a fitted
+        dynamics file exists, else the hand-tuned timed_flap_due drives the launch
+        (so a missing/half-baked model can't regress the working ~2-hoop play)."""
+        dyn = load_dynamics(DYNAMICS_PATH) if use_model else None
+        if use_model and dyn is None:
+            print(f"--model set but no fitted dynamics at {DYNAMICS_PATH.name} — "
+                  "using the hand-tuned phase timing. Fit a --trace run first.")
+        elif dyn is not None:
+            print(f"Predictive flap timer ON: g={dyn.gravity:.0f} "
+                  f"flap_vy={dyn.flap_vy:.0f} approach={dyn.approach_speed:.0f}")
+        planner = use_planner and dyn is not None
+        if planner:
+            print("Phase-locked planner ON (#61): setup->launch alignment, "
+                  "side-dodges, live speed tracking.")
+        return FlapPolicy(dyn, planner)
+
+    def _open_trace(self, path: Path) -> None:
+        """Dense trajectory trace (--trace): one CSV row per in-game poll.
+        run()'s finally closes the file on EVERY exit path (return / Ctrl-C /
+        failsafe), flushing the buffer — so no per-poll flush is needed."""
+        path.parent.mkdir(parents=True, exist_ok=True)
+        self.trace_file = open(path, "w", newline="")
+        self.trace_writer = csv.writer(self.trace_file)
+        self.trace_writer.writerow(TRACE_COLUMNS)
+        print(f"Tracing trajectory to {path} (--trace)")
+
+    def _poll(self) -> None:
         check_failsafe()
         try:
-            win_left, win_top, win_w, win_h = get_bounds(WINDOW_TITLE)
+            win = get_bounds(WINDOW_TITLE)
         except WindowNotFoundError as e:
             print(e)
             time.sleep(1)
-            continue
+            return
+        left, top, win_w, win_h = win
 
         # Once a game has been started, anchor the play crop to the PLAY GAME
         # prompt position (the band moves with the player across regions, #60).
         # Before the first click, fall back to the picked/static play region.
-        if anchor is not None:
-            play_region = _anchored_play_region(anchor[0], anchor[1], win_w, win_h)
+        if self.anchor is not None:
+            play = _anchored_play_region(*self.anchor, win_w, win_h)
         else:
-            play_region = get_region(_HERE, "play", win_w, win_h)
-            if play_region is None:
+            play = get_region(_HERE, "play", win_w, win_h)
+            if play is None:
                 print("No 'play' region in regions.json. Run catching-pick-play-region first.")
                 time.sleep(2)
-                continue
+                return
 
-        frame = grab_region(
-            win_left + play_region["left"],
-            win_top + play_region["top"],
-            play_region["width"],
-            play_region["height"],
-        )
-        fly_pos = _find_avatar(frame, play_region, anchor)
-
-        if not game_running:
-            # --- Startup: the PLAY GAME prompt is authoritative ----------
-            # Don't trust find_fly here. On busy world maps a dark enemy /
-            # scenery sprite in the sky-band crop false-triggers it as a
-            # static blob, which used to make the bot "play" a phantom and
-            # never click PLAY GAME. Drive off the button instead, and only
-            # hand control to the fly once it's confirmed to be MOVING.
-            full = grab_region(win_left, win_top, win_w, win_h)
-            btn = find_play_button(full)
-            if btn is not None:
-                # At the entry prompt. If we just clicked, wait it out rather
-                # than spamming plays; else click PLAY GAME (attempt-capped so
-                # we give up if no game ever starts). Prompt is player-
-                # anchored, so the match searched the FULL window.
-                if time.time() - last_start_click < START_CLICK_COOLDOWN_S:
-                    time.sleep(POLL_INTERVAL)
-                    continue
-                if start_attempts >= MAX_START_ATTEMPTS:
-                    stats["end_reason"] = "no_start"
-                    print(f"Clicked PLAY GAME {start_attempts}x with no game "
-                          f"starting — giving up. Flaps: {stats['n_flaps']}.")
-                    return
-                bx, by = btn
-                anchor = (bx, by)   # band is at a fixed offset from here (#60)
-                start_attempts += 1
-                last_start_click = time.time()
-                recent_fly_y.clear()
-                print(f"PLAY GAME at ({bx},{by}) — starting game "
-                      f"(attempt {start_attempts}/{MAX_START_ATTEMPTS})")
-                click(win_left + bx, win_top + by)
-                continue
-            # No prompt on screen: the minigame is loading or has started.
-            # Confirm only once a fly is present AND its y has moved enough —
-            # a real fly bobs/free-falls; a leftover static blob (or a one-
-            # frame button-match dropout at the prompt) does not.
-            if fly_pos is not None:
-                recent_fly_y.append(fly_pos[1])
-                # Arrest the spawn free-fall while confirmation accrues, so the
-                # avatar doesn't sink to the floor before control is handed off.
-                if (startup_flap_due(fly_pos[1], play_region["height"],
-                                     start_attempts > 0)
-                        and time.time() - last_click_time >= MIN_CLICK_INTERVAL):
-                    cx = play_region["left"] + play_region["width"] // 2
-                    cy = play_region["top"] + play_region["height"] // 2
-                    click(win_left + cx, win_top + cy)
-                    last_click_time = time.time()
-            if fly_pos is None or not fly_started_moving(recent_fly_y):
-                time.sleep(POLL_INTERVAL)
-                continue
-            game_running = True
-            last_fly_time = time.time()
-            last_motion_time = time.time()
-            print(f"Game started — fly moving at {fly_pos}. Playing.")
-            # fall through to flap this frame
-
-        # --- In a confirmed game --------------------------------------
-        if fly_pos is None:
+        frame = grab_region(left + play["left"], top + play["top"],
+                            play["width"], play["height"])
+        fly = _find_avatar(frame, play, self.anchor)
+        if not self.game_running and not self._start_game(win, play, fly):
+            return
+        if fly is None:
             # The fly is gone -> the attempt is over (it died / the prompt is
             # back). STOP — do NOT re-click PLAY GAME. The grace rides out
             # brief mid-play detection dropouts.
-            if time.time() - last_fly_time > FLY_GONE_GAMEOVER_S:
-                stats["end_reason"] = "game_over"
-                print(f"Fly gone {FLY_GONE_GAMEOVER_S:.0f}s — attempt over. "
-                      f"Flaps: {stats['n_flaps']}.")
-                return
-            time.sleep(POLL_INTERVAL)
-            continue
-        fly_x, fly_y = fly_pos
-        last_fly_time = time.time()
+            if time.time() - self.last_fly_time > FLY_GONE_GAMEOVER_S:
+                self._end("game_over", f"Fly gone {FLY_GONE_GAMEOVER_S:.0f}s — attempt over.")
+        else:
+            self._play_frame(win, play, frame, fly)
+        time.sleep(POLL_INTERVAL)
 
-        # Fly vertical velocity at this frame, px/SECOND (+ = descending).
+    def _end(self, reason: str, message: str) -> None:
+        self.end_reason = reason
+        print(f"{message} Flaps: {self.n_flaps}.")
+        raise GameOver
+
+    def _start_game(self, win, play, fly) -> bool:
+        """One poll before the game is confirmed. True once it has started.
+
+        The PLAY GAME prompt is authoritative. Don't trust find_fly here: on
+        busy world maps a dark enemy / scenery sprite in the sky-band crop
+        false-triggers it as a static blob, which used to make the bot "play" a
+        phantom and never click PLAY GAME. Drive off the button instead, and
+        only hand control to the fly once it's confirmed to be MOVING."""
+        btn = find_play_button(grab_region(*win))
+        if btn is not None:
+            # At the entry prompt. If we just clicked, wait it out rather
+            # than spamming plays; else click PLAY GAME (attempt-capped so
+            # we give up if no game ever starts). Prompt is player-
+            # anchored, so the match searched the FULL window.
+            if time.time() - self.last_start_click < START_CLICK_COOLDOWN_S:
+                time.sleep(POLL_INTERVAL)
+                return False
+            if self.start_attempts >= MAX_START_ATTEMPTS:
+                self._end("no_start", f"Clicked PLAY GAME {self.start_attempts}x with no game "
+                                      f"starting — giving up.")
+            self.anchor = btn   # band is at a fixed offset from here (#60)
+            self.start_attempts += 1
+            self.last_start_click = time.time()
+            self.recent_fly_y.clear()
+            print(f"PLAY GAME at ({btn[0]},{btn[1]}) — starting game "
+                  f"(attempt {self.start_attempts}/{MAX_START_ATTEMPTS})")
+            click(win[0] + btn[0], win[1] + btn[1])
+            return False
+        # No prompt on screen: the minigame is loading or has started.
+        # Confirm only once a fly is present AND its y has moved enough —
+        # a real fly bobs/free-falls; a leftover static blob (or a one-
+        # frame button-match dropout at the prompt) does not.
+        if fly is not None:
+            self.recent_fly_y.append(fly[1])
+            # Arrest the spawn free-fall while confirmation accrues, so the
+            # avatar doesn't sink to the floor before control is handed off.
+            if (startup_flap_due(fly[1], play["height"], self.start_attempts > 0)
+                    and self.policy.can_click(time.time())):
+                _click_play_area(win, play)
+                self.policy.clicked(time.time())
+        if fly is None or not fly_started_moving(self.recent_fly_y):
+            time.sleep(POLL_INTERVAL)
+            return False
+        self.game_running = True
+        self.last_fly_time = time.time()
+        self.last_motion_time = time.time()
+        print(f"Game started — fly moving at {fly}. Playing.")
+        return True
+
+    def _play_frame(self, win, play, frame, fly) -> None:
+        """One poll of a confirmed game with the fly in sight."""
+        fly_x, fly_y = fly
+        now = self.last_fly_time = time.time()
+        fly_vy = self._track_motion(fly_y, now)
+
+        # The hoop is only detected on ~60% of frames, so on the gaps HOLD the
+        # last known hoop centre rather than snapping to a fixed mid-height
+        # (which sits below the hoop band and pulls the avatar off it).
+        gap = find_next_gap(frame, fly)
+        gap_center = None
+        if gap is not None:
+            gap_center = self.last_gap_center = (gap[0] + gap[1]) // 2
+        target_y = self._target_y(play["height"])
+
+        flap, where, is_launch = self.policy.decide(
+            now, fly_x, fly_y, fly_vy, gap, target_y, play["height"])
+        fired = flap and self.policy.can_click(now)
+        if fired:
+            # Fire immediately on the decision (the fly is still falling) —
+            # the hoops/darts click-timing rule; bookkeeping runs after.
+            clicked_at = datetime.now().isoformat(timespec="milliseconds")
+            _click_play_area(win, play)
+            self.policy.clicked(time.time(), is_launch)
+            self.n_flaps += 1
+            print(f"fly y={fly_y} vy={fly_vy} target={target_y} {where} — flap #{self.n_flaps}")
+            self._log_flap(win, clicked_at, fly, fly_vy, gap, gap_center, where)
+            random_delay(5, 20)
+
+        # Everything below is bookkeeping: it runs AFTER any flap, so it never
+        # sits between a flap decision and its click.
+        if self.trace_writer is not None:
+            # `where` is the branch that WOULD fire; `fired` flags
+            # whether a click actually went out (vs rate-limited).
+            self.trace_writer.writerow([
+                round(now - self.trace_t0, 4), fly_x, fly_y, fly_vy,
+                *(gap or (None,) * 4), gap_center,
+                target_y, int(fired), where,
+            ])
+        if now - self.last_score_sample >= SCORE_SAMPLE_INTERVAL:
+            self.last_score_sample = now
+            self._sample_score(win)
+        if self.frames_dir is not None and now - self.last_frame_save >= FRAME_SAVE_INTERVAL:
+            # play_ is the exact detector input (find_fly / find_next_gap);
+            # full_ is the whole window for scene context (where the real
+            # rings are, the HUD).
+            self.last_frame_save = now
+            save_frame(self.frames_dir / f"play_{self.frame_idx:04d}.png", frame)
+            save_frame(self.frames_dir / f"full_{self.frame_idx:04d}.png", grab_region(*win))
+            self.frame_idx += 1
+
+    def _track_motion(self, fly_y: int, now: float) -> int | None:
+        """Fly vertical velocity at this frame, px/SECOND (+ = descending).
+        Ends the attempt when the sprite has stopped moving."""
         # Wall-clock dt keeps it cadence-invariant (the darts vy lesson); a
-        # stale prior frame from a detection dropout yields NULL rather than
+        # stale prior frame from a detection dropout yields None rather than
         # a bogus slow reading. Updated every detected frame for continuity.
-        now = time.time()
         fly_vy = None
-        if prev_fly is not None:
-            dt = now - prev_fly[1]
+        if self.prev_fly is not None:
+            dt = now - self.prev_fly[1]
             if 0 < dt <= 0.2:
-                fly_vy = int(round((fly_y - prev_fly[0]) / dt))
-        prev_fly = (fly_y, now)
+                fly_vy = int(round((fly_y - self.prev_fly[0]) / dt))
+        self.prev_fly = (fly_y, now)
 
         # Motionless-sprite game over: a live avatar never holds still, so a
         # sustained ~0 velocity means the attempt ended and find_fly is stuck
         # on a static blob. (fly_vy None = a detection-gap frame; don't let it
         # count as either motion or stillness.)
         if fly_vy is not None and abs(fly_vy) > FREEZE_VY_THRESHOLD:
-            last_motion_time = now
-        elif fly_vy is not None and now - last_motion_time > STATIC_GAMEOVER_S:
-            stats["end_reason"] = "game_over"
-            print(f"Sprite motionless {STATIC_GAMEOVER_S:.0f}s — attempt over. "
-                  f"Flaps: {stats['n_flaps']}.")
-            return
+            self.last_motion_time = now
+        elif fly_vy is not None and now - self.last_motion_time > STATIC_GAMEOVER_S:
+            self._end("game_over", f"Sprite motionless {STATIC_GAMEOVER_S:.0f}s — attempt over.")
+        return fly_vy
 
-        gap = find_next_gap(frame, fly_pos)
-        # Aim at the next hoop's CENTRE when one is visible. The hoop is only
-        # detected on ~60% of frames, so on the gaps HOLD the last known hoop
-        # centre rather than snapping to a fixed mid-height (which sits below
-        # the hoop band and pulls the avatar off it); fall back to the default
-        # only until the first hoop is seen.
-        if gap is not None:
-            gap_top, gap_bottom, gap_left_x, gap_right_x = gap
-            detected_center = (gap_top + gap_bottom) // 2
-            last_gap_center = detected_center
-        else:
-            gap_top = gap_bottom = gap_left_x = gap_right_x = None
-            detected_center = None
-        # Trigger the flap FLAP_CENTER_DROP_PX below the hoop centre so the bob
-        # centres on the opening, holding the last centre over detection gaps;
-        # default only until the first hoop is seen.
-        aim = detected_center if detected_center is not None else last_gap_center
-        if aim is not None:
-            # Model path hovers the bob's APEX on the hole centre (so the
-            # avatar is phase-ready for apex-threading and never sinks); the
-            # hand-tuned path drops below centre as before.
-            target_y = hover_target_y(aim, dyn) if dyn is not None \
-                else aim + FLAP_CENTER_DROP_PX
-        else:
-            target_y = int(play_region["height"] * DEFAULT_HOVER_FRAC)
+    def _target_y(self, play_height: int) -> int:
+        if self.last_gap_center is None:
+            return int(play_height * DEFAULT_HOVER_FRAC)
+        # Model path hovers the bob's APEX on the hole centre (so the
+        # avatar is phase-ready for apex-threading and never sinks); the
+        # hand-tuned path triggers FLAP_CENTER_DROP_PX below the centre so
+        # the bob centres on the opening.
+        if self.policy.dyn is not None:
+            return hover_target_y(self.last_gap_center, self.policy.dyn)
+        return self.last_gap_center + FLAP_CENTER_DROP_PX
 
-        # Flap policy (#60). The bob is bigger than the hole, so coast THROUGH a
-        # ring rather than hover: when a hoop's leading edge nears and the avatar
-        # is low in its bob, fire ONE timed flap, then suppress hover flaps for
-        # COAST_S so the slow descent carries it through the hole (flapping only
-        # to stay off the bottom edge). Between rings, hover the centred bob.
-        # The launch-flap decision: the fitted model when active, else the
-        # hand-tuned phase-timing heuristic. Both gate on the coast window so a
-        # launch isn't re-fired mid-coast.
-        if planner:
-            # --- #61 phase-locked path (kept in lockstep with sim.py's
-            # planner branch — change both together) ----------------------
-            if gap is not None:
-                if proj is None:
-                    proj = RingProjector(fly_x, dyn.approach_speed)
-                proj.update(now, gap_left_x, gap_right_x, gap_top, gap_bottom)
-            pg = proj.get(now) if proj is not None else None
-            pgl, pgr, pgt, pgb = pg if pg is not None else (None,) * 4
-            # vy across the click stall reads near-zero garbage — the
-            # planner must not trust it (VY_BLACKOUT_S).
-            vy_plan = None if now - last_click_time < VY_BLACKOUT_S \
-                else fly_vy
-            do_p, mode, floor_frac = plan_flap(
-                fly_y, vy_plan, pgl, pgr, pgt, pgb, fly_x,
-                play_region["height"], dyn,
-                speed=proj.speed() if proj is not None else None)
-            is_timed = do_p and mode == "launch" and now >= coast_until
-            # Floor gets the echo treatment too: right after a deep (setup)
-            # flap the position still reads below the bound and the
-            # stall-spanning vy is garbage — an ungated check re-flaps the
-            # fresh bob. A genuinely continued sink re-arms via fresh
-            # positive vy. During an under-dodge the floor runs
-            # POSITIONAL-ONLY (its lookahead fires ~15px above the bound —
-            # exactly the dodge bob's band clearance).
-            floor_ok = (now - last_click_time >= ECHO_SUPPRESS_S
-                        or (vy_plan is not None and vy_plan > 50))
-            floor_vy = None if mode == "dodge_under" else vy_plan
-            if is_timed:
-                do_flap, where = True, "launch"
-            elif floor_ok and floor_rescue_due(fly_y, floor_vy,
-                                               play_region["height"],
-                                               frac=floor_frac or 0.70):
-                do_flap, where = True, "floor"
-            elif now < coast_until:
-                floor = (pgb - COAST_RESCUE_PX) if pgb is not None \
-                    else (play_region["height"] - 25)
-                do_flap, where = coast_rescue_due(fly_y, fly_vy, floor), "coast"
-            elif do_p:
-                # echo suppression: trigger-crossing conditions re-read true
-                # right after the stall while the fresh bob is still near
-                # its flap point — don't re-flap it.
-                do_flap = now - last_click_time >= ECHO_SUPPRESS_S
-                where = mode
-            elif pg is None:
-                # nothing to plan against (pre-first-ring / stale ring):
-                # natural cycle on the held/default target
-                do_flap = (fly_y > target_y
-                           and now - last_click_time >= ECHO_SUPPRESS_S)
-                where = "hover"
-            else:
-                do_flap, where = False, "wait"
-        else:
-            if dyn is not None:
-                launch_due = should_flap_now(
-                    fly_x, fly_y, gap_left_x, gap_right_x, gap_top, gap_bottom, dyn)
-                timed_tag = "model"
-            else:
-                launch_due = timed_flap_due(fly_x, fly_y, gap_left_x, detected_center)
-                timed_tag = "timed"
-            is_timed = launch_due and now >= coast_until
-            # The phase-timed LAUNCH wins first — it fires in the same low-in-the-
-            # bob zone as the floor rescue, and if floor preempts it (run 16: floor
-            # 22 vs model 2) the launch is starved and never sets the coast, so the
-            # avatar over-lifts into the next crossing and clips the top. The launch
-            # also flaps UP, so it's a floor-safe choice; floor backstops the polls
-            # where no launch is due (still beats coast, so a held coast / detection
-            # gap can't sink the avatar — the 2026-06-17 sink death).
-            if is_timed:
-                do_flap, where = True, timed_tag
-            elif floor_rescue_due(fly_y, fly_vy, play_region["height"]):
-                do_flap, where = True, "floor"
-            elif now < coast_until:
-                # Descending-only rescue — see coast_rescue_due for why the
-                # descent gate matters (ascent-blind rescue over-lifts the fresh
-                # launch into the top rim; run 16's death signature).
-                floor = (gap_bottom - COAST_RESCUE_PX) if gap_bottom is not None \
-                    else (play_region["height"] - 25)
-                do_flap, where = coast_rescue_due(fly_y, fly_vy, floor), "coast"
-            else:
-                # Model path flaps AT the bob bottom (no margin) so the apex centres
-                # on the hole; the +FLAP_MARGIN delayed the flap ~6px, letting the
-                # floor rescue preempt the hover on HIGHER green rings and anchor the
-                # apex low (run 17 clipped a green ring's bottom, apex 88 vs centre
-                # 73). The hand-tuned path keeps its margin.
-                hover_margin = 0 if dyn is not None else FLAP_MARGIN
-                do_flap = fly_y > target_y + hover_margin
-                where = f"gap=[{gap_top}..{gap_bottom}]" if gap is not None else "hover"
-        fired = False  # whether a click actually fired this poll (vs blocked)
-        if do_flap and now - last_click_time >= MIN_CLICK_INTERVAL:
-            # Fire immediately on the decision (the fly is still falling) —
-            # the hoops/darts click-timing rule; bookkeeping runs after.
-            clicked_at = datetime.now().isoformat(timespec="milliseconds")
-            cx = play_region["left"] + play_region["width"] // 2
-            cy = play_region["top"] + play_region["height"] // 2
-            click(win_left + cx, win_top + cy)
-            last_click_time = time.time()
-            # Start the coast ONLY when the timed flap actually fired — setting
-            # it on a rate-limited (blocked) timed flap coasts with no lift and
-            # the avatar sinks below the hole.
-            if is_timed:
-                coast_until = last_click_time + COAST_S
-            fired = True
-            stats["n_flaps"] += 1
-            print(f"fly y={fly_y} vy={fly_vy} target={target_y} {where} — flap #{stats['n_flaps']}")
-            log_flap(
-                db,
-                session_started=session_started,
-                attempt_idx=1,
-                flap_idx=stats["n_flaps"],
-                clicked_at=clicked_at,
-                fly_x=fly_x,
-                fly_y=fly_y,
-                fly_vy=fly_vy,
-                gap_top=gap_top,
-                gap_bottom=gap_bottom,
-                gap_left_x=gap_left_x,
-                gap_right_x=gap_right_x,
-                gap_center=detected_center,
-                gap_height=(gap_bottom - gap_top) if gap is not None else None,
-                fly_offset_below_gap=(fly_y - gap_bottom) if gap is not None else None,
-                gap_lower_margin=FLAP_MARGIN,
-                window_w=win_w,
-                window_h=win_h,
-                score=last_score,
-                where=where,
-                code_commit=code_commit,
-                source="bot",
-            )
-            random_delay(5, 20)
+    def _sample_score(self, win) -> None:
+        """Tracks the running max as the run's final_score (the score only
+        climbs, so max == score at death; max guards against a misread-low on
+        the final frame)."""
+        pts = _read_score(self.anchor, *win)
+        if pts is not None:
+            self.last_score = pts
+            if self.final_score is None or pts > self.final_score:
+                self.final_score = pts
 
-        # Dense trajectory trace (--trace): one row per in-game poll, here in
-        # the bookkeeping section so it never sits between a flap decision and
-        # its click. `where` is the branch that WOULD fire; `fired` flags
-        # whether a click actually went out (vs rate-limited).
-        if trace_writer is not None:
-            trace_writer.writerow([
-                round(now - trace_t0, 4), fly_x, fly_y, fly_vy,
-                gap_top, gap_bottom, gap_left_x, gap_right_x, detected_center,
-                target_y, int(fired), where,
-            ])
+    def _log_flap(self, win, clicked_at, fly, fly_vy, gap, gap_center, where) -> None:
+        gap_top, gap_bottom, gap_left_x, gap_right_x = gap or (None,) * 4
+        log_flap(
+            self.db,
+            session_started=self.session_started,
+            attempt_idx=1,
+            flap_idx=self.n_flaps,
+            clicked_at=clicked_at,
+            fly_x=fly[0],
+            fly_y=fly[1],
+            fly_vy=fly_vy,
+            gap_top=gap_top,
+            gap_bottom=gap_bottom,
+            gap_left_x=gap_left_x,
+            gap_right_x=gap_right_x,
+            gap_center=gap_center,
+            gap_height=(gap_bottom - gap_top) if gap is not None else None,
+            fly_offset_below_gap=(fly[1] - gap_bottom) if gap is not None else None,
+            gap_lower_margin=FLAP_MARGIN,
+            window_w=win[2],
+            window_h=win[3],
+            score=self.last_score,
+            where=where,
+            code_commit=self.code_commit,
+            source="bot",
+        )
 
-        # Throttled score sample — AFTER any flap above, so OCR never sits
-        # between a flap decision and its click. Tracks the running max as
-        # the run's final_score (the score only climbs, so max == score at
-        # death; max guards against a misread-low on the final frame).
-        if now - last_score_sample >= SCORE_SAMPLE_INTERVAL:
-            last_score_sample = now
-            pts = _read_score(anchor, win_left, win_top, win_w, win_h)
-            if pts is not None:
-                last_score = pts
-                if stats["final_score"] is None or pts > stats["final_score"]:
-                    stats["final_score"] = pts
 
-        # Optional debug capture (--save-frames): throttled snapshots AFTER the
-        # flap so it never delays a click. play_ is the exact detector input
-        # (find_fly / find_next_gap); full_ is the whole window for scene
-        # context (where the real rings are, the HUD). Both gitignored.
-        if frames_dir is not None and now - last_frame_save >= FRAME_SAVE_INTERVAL:
-            last_frame_save = now
-            save_frame(frames_dir / f"play_{frame_idx:04d}.png", frame)
-            save_frame(frames_dir / f"full_{frame_idx:04d}.png",
-                       grab_region(win_left, win_top, win_w, win_h))
-            frame_idx += 1
-
-        time.sleep(POLL_INTERVAL)
+def _click_play_area(win, play) -> None:
+    """The game takes a click anywhere in the play area as a flap."""
+    click(win[0] + play["left"] + play["width"] // 2,
+          win[1] + play["top"] + play["height"] // 2)
 
 
 if __name__ == "__main__":

@@ -405,7 +405,7 @@ def plan_flap(fly_y: float, fly_vy: float | None,
     # legitimately as deep as floor_cap — the emergency floor must sit at
     # its full depth or its lookahead preempts/echoes every planned flap
     # with its own timing, un-phasing the plan. The caller additionally
-    # echo-suppresses the floor path (see main.py/sim.py).
+    # echo-suppresses the floor path (main.py FlapPolicy).
     work_y = min(anchor_y, floor_cap)
     plan_frac = FLOOR_FRAC_CAP
 

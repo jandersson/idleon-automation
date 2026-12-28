@@ -1,7 +1,7 @@
 """Closed-loop SIM of the catching control policy against the fitted dynamics.
 
-NOT the real game — a self-consistency harness. It runs main.py's model-path
-decision (launch -> floor rescue -> coast -> apex-hover) on a synthetic hoop
+NOT the real game — a self-consistency harness. It runs main.py's own
+FlapPolicy (the --model path or the --planner path) on a synthetic hoop
 stream using assets/dynamics.json, and reports how many hoops the policy
 threads before clipping. Use it to iterate the launch/phase-lock controller
 without burning live plays: if a change can't thread in its OWN physics model,
@@ -42,12 +42,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 
-from minigames.catching.controller import (
-    load_dynamics, should_flap_now, hover_target_y, floor_rescue_due,
-    coast_rescue_due, step, plan_flap, RingProjector,
-    VY_BLACKOUT_S, ECHO_SUPPRESS_S,
-)
-from minigames.catching import main as M
+from minigames.catching.controller import load_dynamics, hover_target_y, step
+from minigames.catching.main import FlapPolicy
 
 _HERE = Path(__file__).parent
 DYNAMICS_PATH = _HERE / "assets" / "dynamics.json"
@@ -114,8 +110,7 @@ def run_one(dyn, hoops, seed_phase=0.0, verbose=False, max_t=80.0,
     hoops = [{"cx0": h["cx0"], "hc": h["hc"], "passed": False} for h in hoops]
     y = hoops[0]["hc"] + dyn.rise_height_px * seed_phase
     vy = 0.0
-    last_click = -1.0
-    coast_until = -1.0
+    decider = FlapPolicy(dyn, planner=policy == "planner")
     t = 0.0
     next_poll = 0.0
     act_at = None      # pending flap: in-game vy reset lands at this time
@@ -123,8 +118,6 @@ def run_one(dyn, hoops, seed_phase=0.0, verbose=False, max_t=80.0,
     prev_sample = None  # (t, y) of the previous decision poll — the live
                         # loop's finite-difference vy (None across gaps
                         # >0.2s, e.g. right after every click stall)
-    proj = RingProjector(FLY_X, dyn.approach_speed) if policy == "planner" \
-        else None
     threaded = dodged = 0
     while t < max_t:
         # --- decision poll -------------------------------------------------
@@ -145,12 +138,11 @@ def run_one(dyn, hoops, seed_phase=0.0, verbose=False, max_t=80.0,
                         if not h["passed"] and h["cx"] + RING_HALF_W >= FLY_X),
                        None)
             ring_seen = nxt is not None and (rng is None or rng.random() < 0.67)
-            gl = gr = gt = gb = None
+            gap = None
             if ring_seen:
-                gl, gr = nxt["cx"] - RING_HALF_W, nxt["cx"] + RING_HALF_W
-                gt, gb = nxt["hc"] - DET_HALF, nxt["hc"] + DET_HALF
+                gap = (nxt["hc"] - DET_HALF, nxt["hc"] + DET_HALF,
+                       nxt["cx"] - RING_HALF_W, nxt["cx"] + RING_HALF_W)
                 held_dc = nxt["hc"]
-            dc = held_dc
 
             # The live loop never sees true vy — only a finite difference of
             # detected positions, None across gaps > 0.2s (every post-click
@@ -163,79 +155,15 @@ def run_one(dyn, hoops, seed_phase=0.0, verbose=False, max_t=80.0,
                     vy_est = (y - prev_sample[1]) / dt_s
             prev_sample = (t, y)
 
-            if policy == "planner":
-                # --- #61 phase-locked path (mirrors main.py --planner) -----
-                if ring_seen:
-                    proj.update(t, gl, gr, gt, gb)
-                pg = proj.get(t)
-                pgl, pgr, pgt, pgb = pg if pg is not None else (None,) * 4
-                # vy across the click stall reads near-zero garbage — the
-                # planner must not trust it (VY_BLACKOUT_S).
-                vy_plan = None if t - last_click < VY_BLACKOUT_S else vy_est
-                do_p, mode, floor_frac = plan_flap(
-                    y, vy_plan, pgl, pgr, pgt, pgb, FLY_X, PLAY_H, dyn,
-                    speed=proj.speed())
-                launch = do_p and mode == "launch" and t >= coast_until
-                # The floor path gets the same echo treatment as the plan
-                # flaps: right after a deep (setup) flap the position still
-                # reads below the bound and the stall-spanning vy is
-                # garbage, so an ungated floor check re-flaps the fresh bob.
-                # A genuinely continued sink re-arms via fresh positive vy.
-                floor_ok = (t - last_click >= ECHO_SUPPRESS_S
-                            or (vy_plan is not None and vy_plan > 50))
-                # under-dodge: positional-only floor (the lookahead fires
-                # ~15px above the bound — exactly the bob's band clearance)
-                floor_vy = None if mode == "dodge_under" else vy_plan
-                if launch:
-                    do, where = True, "launch"
-                elif floor_ok and floor_rescue_due(y, floor_vy, PLAY_H,
-                                                   frac=floor_frac or 0.70):
-                    do, where = True, "floor"
-                elif t < coast_until:
-                    floor = (pgb - M.COAST_RESCUE_PX) if pgb is not None \
-                        else PLAY_H - 25
-                    do, where = coast_rescue_due(y, vy_est, floor), "coast"
-                elif do_p:
-                    # echo suppression: a trigger-crossing condition re-reads
-                    # true right after the stall while the fresh bob is still
-                    # near its flap point — don't re-flap it.
-                    do = t - last_click >= ECHO_SUPPRESS_S
-                    where = mode
-                elif pg is None:
-                    # nothing to plan against (pre-first-ring / stale):
-                    # natural cycle on the held/default target
-                    target = hover_target_y(held_dc, dyn) \
-                        if held_dc is not None else PLAY_H * 0.5
-                    do = y > target and t - last_click >= ECHO_SUPPRESS_S
-                    where = "hover"
-                else:
-                    do, where = False, "wait"
-            else:
-                # --- baseline: main.py's shipped model path ----------------
-                launch = (ring_seen
-                          and should_flap_now(FLY_X, y, gl, gr, gt, gb, dyn)
-                          and t >= coast_until)
-                if launch:
-                    do, where = True, "model"
-                elif floor_rescue_due(y, vy_est, PLAY_H):
-                    do, where = True, "floor"
-                elif t < coast_until:
-                    floor = (gb - M.COAST_RESCUE_PX) if gb is not None \
-                        else PLAY_H - 25
-                    do, where = coast_rescue_due(y, vy_est, floor), "coast"
-                else:
-                    target = hover_target_y(dc, dyn) if dc is not None \
-                        else PLAY_H * 0.5
-                    # model path: no margin (apex centres on hole)
-                    do, where = y > target, "hover"
+            target = hover_target_y(held_dc, dyn) if held_dc is not None \
+                else PLAY_H * 0.5
+            do, where, launch = decider.decide(t, FLY_X, y, vy_est, gap, target, PLAY_H)
 
-            if do and t - last_click >= M.MIN_CLICK_INTERVAL:
+            if do and decider.can_click(t):
                 act_at = t + ACT_LATENCY   # flap lands after actuation latency
-                last_click = t
                 next_poll = t + POST_FIRE_STALL  # click blocks the loop
-                if launch:
-                    coast_until = t + M.COAST_S
-                if verbose and where != "hover":
+                decider.clicked(t, launch)
+                if verbose and not where.startswith(("hover", "gap=")):
                     print(f"  t={t:5.2f} y={y:4.0f} vy_est="
                           f"{vy_est if vy_est is None else round(vy_est)} "
                           f"apex->{y - dyn.rise_height_px:4.0f} "
