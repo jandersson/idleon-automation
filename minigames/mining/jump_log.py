@@ -17,6 +17,8 @@ Outcomes (filled in after a settle delay):
                  survived/died (the old plank_y branch produced 'unknown'
                  when a death left the plank briefly visible). survival
                  queries filter to survived/died.
+    NULL       — not settled, or a --watch click with no cart in view
+                 (a Play Game press, a click after the death).
 
 next_kind is 'pit' or 'ore' (NULL when no obstacle was in view). Ore
 detection went live 2026-06-16 (above-plank brown signature, see

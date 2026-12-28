@@ -1,6 +1,7 @@
 """Tests for the mining jump log — schema + insert + outcome update +
 survival-rate query."""
 import tempfile
+import time
 from pathlib import Path
 
 from minigames.mining.jump_log import (
@@ -216,3 +217,84 @@ def test_settle_outcomes_tolerates_transient_cart_detection_gaps():
     assert pending == []
     assert conn.execute("SELECT outcome FROM jumps WHERE id=?",
                         (row2,)).fetchone()[0] == "died"
+
+
+def _scene(**fields):
+    from minigames.mining.main import Scene
+    return Scene(**{**dict(
+        frame=None, win=(100, 50, 960, 540), now=time.time(), plank_y=190,
+        plank_range=(20, 900), cart=(322, 179), cart_pose="cart", terrain_ahead=[],
+        grounded_y=179, landing_solid=None, scroll_v=None, score=None), **fields})
+
+
+def _watch_run(conn, monkeypatch, tmp_path):
+    """A --watch run, and a function that sends a left-click to its listener."""
+    from minigames.mining import main
+
+    class Listener:
+        def __init__(self, on_click):
+            self.on_click = on_click
+
+        def start(self):
+            pass
+
+        stop = start
+
+    monkeypatch.setattr(main.pynput.mouse, "Listener", Listener)
+    run = main.MiningRun(conn, True, "s", None, main.DigitCapturer(tmp_path))
+    run.start_click_listener()
+    return run, lambda: run.listener.on_click(400, 300, main.pynput.mouse.Button.left, True)
+
+
+def _outcomes(conn):
+    return [o for (o,) in conn.execute("SELECT outcome FROM jumps ORDER BY id")]
+
+
+def test_watch_clicks_get_an_outcome(monkeypatch, tmp_path):
+    from minigames.mining import main
+    conn = open_db(tmp_path / "mining.db")
+    run, click = _watch_run(conn, monkeypatch, tmp_path)
+    locked = []
+    monkeypatch.setattr(main, "log_jump", lambda *a, **k: (
+        locked.append(run.pending_lock.locked()), log_jump(*a, **k))[1])
+    run.seen = _scene()
+    run.settle(run.seen)            # a frame passes before the first click
+    click()
+    run.settle(_scene(now=time.time() + 2))
+    assert _outcomes(conn) == ["survived"]
+    click()
+    run._end_run("play_button")     # died before the settle delay was up
+    assert _outcomes(conn) == ["survived", "died"]
+    # The listener thread shares the connection with settle().
+    assert locked == [True, True]
+
+
+def test_watch_clicks_without_a_cart_are_not_jumps(monkeypatch, tmp_path):
+    """The Play Game press gets no outcome, and a click after the death does
+    not take the 'died' from the jump that caused it."""
+    conn = open_db(tmp_path / "mining.db")
+    run, click = _watch_run(conn, monkeypatch, tmp_path)
+    for cart in (None, (322, 179), None):
+        run.seen = _scene(cart=cart)
+        click()
+    run._end_run("play_button")
+    assert _outcomes(conn) == [None, "died", None]
+
+
+def test_slam_with_the_plank_lost_is_logged(monkeypatch, tmp_path):
+    """The slam doesn't need the plank row, so a frame without one still
+    clicks; the row then has no height."""
+    from minigames.mining import main
+    conn = open_db(tmp_path / "mining.db")
+    clicks = []
+    monkeypatch.setattr(main, "bot_click", lambda x, y: clicks.append((x, y)))
+    run = main.MiningRun(conn, False, "s", None, main.DigitCapturer(tmp_path))
+    s = _scene(plank_y=None, plank_range=None, cart=(322, 130),
+               terrain_ahead=[{"kind": "ore", "x": 360, "distance_px": 10, "width": 20}])
+    assert run.fire(s) == "slam"
+    assert clicks == [(422, 180)]
+    run.log_fired(s, "slam")
+    assert conn.execute("SELECT action, cart_y, cart_height_above_plank FROM jumps"
+                        ).fetchall() == [("slam", 130, None)]
+    run.settle(_scene(now=s.now + 2))
+    assert _outcomes(conn) == ["survived"]

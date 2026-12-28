@@ -262,7 +262,7 @@ class MiningRun:
     attempt_idx: int = 1
     jump_idx: int = 0
     pending: list[dict] = field(default_factory=list)   # logged jumps awaiting an outcome
-    pending_lock: threading.Lock = field(default_factory=threading.Lock)  # pending touched from listener too
+    pending_lock: threading.Lock = field(default_factory=threading.Lock)  # the listener thread uses pending and conn too
     listener: pynput.mouse.Listener | None = None
     # Latest detector state, read by the human-click listener thread when a
     # click happens.
@@ -429,7 +429,7 @@ class MiningRun:
             self.pending = _settle_outcomes(self.conn, self.pending, s.now,
                                             s.cart, self.last_cart_seen_at)
 
-    def _log_click(self, s: Scene, source: str, action: str, height: int | None) -> int:
+    def _log_click(self, s: Scene, source: str, action: str) -> int:
         """Log one click with the detector state behind it; returns its row id."""
         self.jump_idx += 1
         terrain, next2 = s.terrain or {}, s.next2 or {}
@@ -459,13 +459,14 @@ class MiningRun:
             code_commit=self.code_commit,
             source=source,
             action=action,
-            cart_height_above_plank=height,
+            cart_height_above_plank=(None if s.plank_y is None or s.cart is None
+                                     else s.plank_y - s.cart[1]),
             cart_pose=s.cart_pose,
             score_at_click=s.score,
         )
 
     def log_fired(self, s: Scene, action: str) -> None:
-        row_id = self._log_click(s, "bot", action, s.plank_y - s.cart[1])
+        row_id = self._log_click(s, "bot", action)
         print(f"{action.upper()} #{self.jump_idx} "
               f"kind={s.terrain['kind']} "
               f"dist={s.terrain['distance_px']} "
@@ -481,9 +482,6 @@ class MiningRun:
         the main loop) so we get cart position + nearest terrain + plank
         context at click time. Outcome is back-filled the same way bot
         clicks are."""
-        # Known bug, kept as it was: settle() replaces self.pending every frame,
-        # so clicks added to this first list never get an outcome.
-        pending = self.pending
 
         def on_click(screen_x: int, screen_y: int, button, pressed: bool) -> None:
             if not pressed or button != pynput.mouse.Button.left:
@@ -494,14 +492,17 @@ class MiningRun:
             wl, wt, ww, wh = s.win
             if not (wl <= screen_x <= wl + ww and wt <= screen_y <= wt + wh):
                 return
-            row_id = self._log_click(
-                s, "human", "jump",
-                s.plank_y - s.cart[1] if (s.plank_y is not None and s.cart) else None)
+            # The insert is under the lock too: settle() writes to the same
+            # connection, and overlapping writes from two threads raise.
+            with self.pending_lock:
+                row_id = self._log_click(s, "human", "jump")
+                # No cart in view: a Play Game press or a click after the
+                # death, not a jump, so its outcome stays NULL.
+                if s.cart is not None:
+                    self.pending.append({"row_id": row_id, "click_time": time.time()})
             print(f"  HUMAN click logged: row={row_id} "
                   f"at ({screen_x - wl},{screen_y - wt}) "
                   f"next={s.terrain}")
-            with self.pending_lock:
-                pending.append({"row_id": row_id, "click_time": time.time()})
 
         self.listener = pynput.mouse.Listener(on_click=on_click)
         self.listener.start()

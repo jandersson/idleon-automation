@@ -82,7 +82,7 @@ def starter_query(db_path: Path) -> str:
             "       SUM(CASE WHEN outcome = 'survived' THEN 1 ELSE 0 END) AS survived,\n"
             "       SUM(CASE WHEN outcome = 'died' THEN 1 ELSE 0 END) AS died\n"
             "FROM jumps\n"
-            "WHERE next_kind = 'pit' AND outcome IS NOT NULL\n"
+            "WHERE next_kind = 'pit' AND outcome IS NOT NULL AND source = 'bot'\n"
             "GROUP BY dist_bin\n"
             "ORDER BY dist_bin"
         )

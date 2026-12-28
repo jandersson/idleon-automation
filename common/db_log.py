@@ -26,8 +26,9 @@ def open_log_db(
     duplicate-column errors on DBs that already have them.
 
     check_same_thread=False so outcome callbacks fired from worker
-    threads (threading.Timer etc.) can reuse the connection — SQLite
-    serialises writes internally so that's safe.
+    threads (threading.Timer etc.) can reuse the connection. Threads that
+    may write at the same time need a lock around the write and its commit:
+    overlapping ones raise "cannot commit - no transaction is active".
     """
     path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(str(path), check_same_thread=False)
