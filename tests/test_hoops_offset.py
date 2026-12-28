@@ -3,10 +3,10 @@ the miss-driven perturbation sweep, and the make-detection helper."""
 import numpy as np
 
 from common.predictor import KnnPredictor
-from minigames.hoops.main import (
+from minigames.hoops.aim import (
     _compute_offset, COLD_START_OFFSET, _perturbation_for, PERTURBATION_SEQUENCE,
-    _log_shot_result,
 )
+from minigames.hoops.make_detection import _log_shot_result
 
 
 def test_cold_start_returns_constant_offset():
@@ -89,14 +89,14 @@ def test_perturbation_high_sigma_scales_magnitudes_up():
 
 
 def test_perturbation_capped_at_max():
-    from minigames.hoops.main import PERTURBATION_MAX
+    from minigames.hoops.aim import PERTURBATION_MAX
     for i in range(len(PERTURBATION_SEQUENCE) + 5):
         for sigma in (None, 15.0, 25.0, 50.0):
             assert abs(_perturbation_for(i, sigma)) <= PERTURBATION_MAX
 
 
 def test_sweep_advances_on_way_off_miss():
-    from minigames.hoops.main import _sweep_should_advance
+    from minigames.hoops.aim import _sweep_should_advance
     assert _sweep_should_advance(500, 700)   # 200px short
     assert _sweep_should_advance(900, 700)   # 200px long
 
@@ -105,7 +105,7 @@ def test_sweep_holds_on_short_or_center_in_band_miss():
     # Asymmetric hold band (#97): a miss that arrived SHORT of the hoop (or
     # only just past center) was front-rim luck — re-fire the same target.
     # Only the SHORT side keeps the generous IN_BAND_RESIDUAL_PX tolerance.
-    from minigames.hoops.main import (
+    from minigames.hoops.aim import (
         _sweep_should_advance, IN_BAND_RESIDUAL_PX, BACK_RIM_LO_PX,
     )
     assert not _sweep_should_advance(700, 700)                        # dead center
@@ -119,7 +119,7 @@ def test_sweep_advances_on_back_rim_overshoot():
     # notch onset clanked the back rim and bounced out — stepping the sweep
     # away beats re-firing the same back-rim-prone launch. The +60 case used
     # to HOLD under the old symmetric |resid|<=60 gate; now it advances.
-    from minigames.hoops.main import _sweep_should_advance, BACK_RIM_LO_PX
+    from minigames.hoops.aim import _sweep_should_advance, BACK_RIM_LO_PX
     assert _sweep_should_advance(700 + BACK_RIM_LO_PX + 1, 700)  # +16 past center
     assert _sweep_should_advance(700 + 30, 700)                 # mid back-rim zone
     assert _sweep_should_advance(700 + 60, 700)                 # old hold zone, now advances
@@ -128,9 +128,10 @@ def test_sweep_advances_on_back_rim_overshoot():
 def test_is_back_rim_bounceout_direction_safe():
     # Only a backward bounce that peaked PAST center within the notch counts
     # (#97) — the direction-safe trigger for the recovery shorter-nudge.
-    from minigames.hoops.main import (
-        _is_back_rim_bounceout, BACK_RIM_LO_PX, BACK_RIM_HI_PX, MAX_BACK_DRIFT_PX,
+    from minigames.hoops.aim import (
+        _is_back_rim_bounceout, BACK_RIM_LO_PX, BACK_RIM_HI_PX,
     )
+    from minigames.hoops.shot_log import MAX_BACK_DRIFT_PX
     hoop = 700
     # backward bounce, peaked past center inside the notch → back-rim clank
     assert _is_back_rim_bounceout(hoop + 50, hoop - 200, hoop)
@@ -151,7 +152,7 @@ def test_is_back_rim_bounceout_direction_safe():
 def test_apply_back_rim_nudge_one_sided_and_bounded():
     # The recovery override is one-sided (only the 'nudge' arm) and bounded
     # within the existing perturbation cap (#97).
-    from minigames.hoops.main import (
+    from minigames.hoops.aim import (
         _apply_back_rim_nudge, BACK_RIM_NUDGE_PX, PERTURBATION_MAX,
     )
     assert _apply_back_rim_nudge(0, "nudge") == BACK_RIM_NUDGE_PX
@@ -165,7 +166,7 @@ def test_apply_back_rim_nudge_one_sided_and_bounded():
 def test_sweep_advances_without_trajectory_data():
     # No measurement → can't distinguish mislaunch from near-miss; advance
     # rather than risk a stuck loop on an unmeasured target.
-    from minigames.hoops.main import _sweep_should_advance
+    from minigames.hoops.aim import _sweep_should_advance
     assert _sweep_should_advance(None, 700)
     assert _sweep_should_advance(650, None)
 
@@ -235,7 +236,7 @@ def test_log_shot_rejects_make_when_ball_overshoots_trajectory_check():
     """OCR says score went up by 1 but the ball flew well past the hoop.
     Without prompt confirmation, the trajectory check rejects it as a
     likely OCR misread / rattle-in / bad detection."""
-    from minigames.hoops.main import TRAJECTORY_MAKE_TOLERANCE
+    from minigames.hoops.make_detection import TRAJECTORY_MAKE_TOLERANCE
     stats = {"makes": 0, "attempts": 0, "session_score": 0}
     pre = _fake_score_crop(0)
     post = _fake_score_crop(1)
@@ -253,7 +254,7 @@ def test_log_shot_prompt_disappeared_overrides_trajectory_rejection():
     that's binary truth — count it as a make even if the ball landed too
     far from the hoop for the trajectory check to like it (e.g. bank
     shots that drop through 70-80 px off-center)."""
-    from minigames.hoops.main import TRAJECTORY_MAKE_TOLERANCE
+    from minigames.hoops.make_detection import TRAJECTORY_MAKE_TOLERANCE
     stats = {"makes": 0, "attempts": 0, "session_score": 0}
     pre = _fake_score_crop(0)
     post = _fake_score_crop(1)
@@ -269,7 +270,7 @@ def test_log_shot_prompt_disappeared_overrides_trajectory_rejection():
 
 
 def test_estimate_bob_period_returns_none_for_short_buffer():
-    from minigames.hoops.main import _estimate_bob_period_ms
+    from minigames.hoops.motion import _estimate_bob_period_ms
     assert _estimate_bob_period_ms([(0.0, 136, 400)]) is None
 
 
@@ -277,7 +278,7 @@ def test_estimate_bob_period_recovers_known_period_from_synthetic_sine():
     """Build a 200ms-period sinusoid sampled at 10ms intervals; the
     detector should return ~200ms ± a small margin."""
     import math
-    from minigames.hoops.main import _estimate_bob_period_ms
+    from minigames.hoops.motion import _estimate_bob_period_ms
     samples = []
     for i in range(60):
         t = i * 0.010
@@ -291,7 +292,7 @@ def test_estimate_bob_period_recovers_known_period_from_synthetic_sine():
 def test_estimate_bob_period_returns_none_for_flat_signal():
     """A platform stuck at one y (e.g. clamped at the bob extreme) has
     no peaks and no period."""
-    from minigames.hoops.main import _estimate_bob_period_ms
+    from minigames.hoops.motion import _estimate_bob_period_ms
     samples = [(i * 0.01, 136, 510) for i in range(60)]
     assert _estimate_bob_period_ms(samples) is None
 
@@ -300,7 +301,7 @@ def test_estimate_bob_period_filters_jitter_below_prominence():
     """A signal with only ±2px jitter (no real bob) must not produce a
     spurious period — min_prominence_px=8 default cuts those."""
     import random
-    from minigames.hoops.main import _estimate_bob_period_ms
+    from minigames.hoops.motion import _estimate_bob_period_ms
     rng = random.Random(0)
     samples = [(i * 0.01, 136, 400 + rng.randint(-2, 2)) for i in range(60)]
     assert _estimate_bob_period_ms(samples) is None
@@ -328,7 +329,7 @@ def test_log_shot_prompt_alone_does_not_create_make_without_score_increment():
 def test_platform_velocity_recovers_constant_slope():
     """Platform descending at 50 px/s, sampled every 20ms — the
     least-squares slope must recover the velocity closely."""
-    from minigames.hoops.main import _platform_velocity
+    from minigames.hoops.motion import _platform_velocity
     samples = [(i * 0.02, 136, int(round(400 + 50 * i * 0.02))) for i in range(20)]
     vy = _platform_velocity(samples)
     assert vy is not None
@@ -337,7 +338,7 @@ def test_platform_velocity_recovers_constant_slope():
 
 def test_platform_velocity_sign_convention():
     """Platform moving up (py decreasing) must give negative vy."""
-    from minigames.hoops.main import _platform_velocity
+    from minigames.hoops.motion import _platform_velocity
     samples = [(i * 0.02, 136, 400 - i) for i in range(15)]  # -50 px/s
     vy = _platform_velocity(samples)
     assert vy is not None and vy < 0
@@ -346,7 +347,7 @@ def test_platform_velocity_sign_convention():
 def test_platform_velocity_uses_only_recent_window():
     """Old samples outside the window must not contaminate the slope:
     platform fell for a while, then held still — vy at the end is ~0."""
-    from minigames.hoops.main import _platform_velocity
+    from minigames.hoops.motion import _platform_velocity
     falling = [(i * 0.02, 136, 400 + i * 2) for i in range(50)]   # 0..0.98s
     still = [(1.0 + i * 0.02, 136, 498) for i in range(20)]       # 1.0..1.38s
     vy = _platform_velocity(falling + still, window_s=0.3)
@@ -358,7 +359,7 @@ def test_platform_velocity_works_at_real_loop_cadence():
     """The main loop samples every ~200-1000ms (observed 2026-06-09), not
     every 20ms. A handful of sparse samples must still produce a slope —
     this is the regression test for the all-NULL platform_vy session."""
-    from minigames.hoops.main import _platform_velocity
+    from minigames.hoops.motion import _platform_velocity
     # 50 px/s descent sampled every 400ms — 4 samples in the 1.5s window.
     samples = [(i * 0.4, 136, int(round(400 + 50 * i * 0.4))) for i in range(4)]
     vy = _platform_velocity(samples)
@@ -372,7 +373,7 @@ def test_platform_velocity_works_at_real_loop_cadence():
 
 
 def test_platform_velocity_too_few_samples_returns_none():
-    from minigames.hoops.main import _platform_velocity
+    from minigames.hoops.motion import _platform_velocity
     assert _platform_velocity([]) is None
     assert _platform_velocity([(0.0, 136, 400)]) is None
     # Two samples 20ms apart: span below min_span_s — jitter-dominated.
@@ -382,7 +383,7 @@ def test_platform_velocity_too_few_samples_returns_none():
 def test_platform_velocity_tolerates_detector_jitter():
     """±2px jitter on a 50 px/s ramp shouldn't swing the estimate far."""
     import random
-    from minigames.hoops.main import _platform_velocity
+    from minigames.hoops.motion import _platform_velocity
     rng = random.Random(0)
     samples = [
         (i * 0.02, 136, int(round(400 + 50 * i * 0.02)) + rng.randint(-2, 2))
@@ -436,14 +437,14 @@ def test_clean_make_rejects_prompt_confirmed_pole_ricochet():
     pole-tip bounce-in (peak_x 252px past landing) is a real MAKE but
     must not become predictor training data — the old prompt-confirmed
     exemption set clean_make=1 unconditionally."""
-    from minigames.hoops.main import _classify_clean_make
+    from minigames.hoops.make_detection import _classify_clean_make
     clean, reason = _classify_clean_make(True, landing=635, peak_x=887, hoop_x=715)
     assert clean == 0
     assert "drift" in reason
 
 
 def test_clean_make_accepts_swish():
-    from minigames.hoops.main import _classify_clean_make
+    from minigames.hoops.make_detection import _classify_clean_make
     clean, reason = _classify_clean_make(True, landing=720, peak_x=730, hoop_x=715)
     assert clean == 1
     assert reason is None
@@ -453,7 +454,8 @@ def test_clean_make_accepts_bank_shot_with_modest_drift():
     """Bank shots land off-center but within tolerance, with drift under
     the back-drift limit — they pass on their own merits, no prompt
     exemption needed."""
-    from minigames.hoops.main import _classify_clean_make, MAX_BACK_DRIFT_PX
+    from minigames.hoops.make_detection import _classify_clean_make
+    from minigames.hoops.shot_log import MAX_BACK_DRIFT_PX
     clean, reason = _classify_clean_make(
         True, landing=650, peak_x=650 + MAX_BACK_DRIFT_PX, hoop_x=715,
     )
@@ -461,25 +463,25 @@ def test_clean_make_accepts_bank_shot_with_modest_drift():
 
 
 def test_clean_make_rejects_far_landing():
-    from minigames.hoops.main import _classify_clean_make
+    from minigames.hoops.make_detection import _classify_clean_make
     clean, reason = _classify_clean_make(True, landing=900, peak_x=None, hoop_x=715)
     assert clean == 0
     assert "rattle-in" in reason
 
 
 def test_clean_make_trusts_make_without_trajectory():
-    from minigames.hoops.main import _classify_clean_make
+    from minigames.hoops.make_detection import _classify_clean_make
     assert _classify_clean_make(True, landing=None, peak_x=None, hoop_x=715) == (1, None)
 
 
 def test_clean_make_miss_and_unknown():
-    from minigames.hoops.main import _classify_clean_make
+    from minigames.hoops.make_detection import _classify_clean_make
     assert _classify_clean_make(False, landing=720, peak_x=720, hoop_x=715) == (0, None)
     assert _classify_clean_make(None, landing=720, peak_x=720, hoop_x=715) == (None, None)
 
 
 def test_respawn_implies_make_on_big_jump():
-    from minigames.hoops.main import _respawn_implies_make
+    from minigames.hoops.make_detection import _respawn_implies_make
     # Miss logged, hoop teleported 100px, mid-game, confident detection.
     assert _respawn_implies_make((700, 450), (600, 380), False, 3, 0.99)
     # made=None (no score snapshots) is also correctable.
@@ -487,7 +489,7 @@ def test_respawn_implies_make_on_big_jump():
 
 
 def test_respawn_signal_guards():
-    from minigames.hoops.main import (
+    from minigames.hoops.make_detection import (
         _respawn_implies_make, RESPAWN_MIN_MOVE_PX, RESPAWN_MAX_SCORE,
     )
     prev, far = (700, 450), (600, 380)
@@ -509,21 +511,21 @@ def test_retarget_pulls_target_off_bob_extreme():
     exact bob bottom (range 289..509) on the session's first hoop, the
     platform never crossed it with dir=up, and the bot hovered >60s
     without firing."""
-    from minigames.hoops.main import _retarget_within_bob, PERTURBATION_BOB_MARGIN
+    from minigames.hoops.aim import _retarget_within_bob, PERTURBATION_BOB_MARGIN
     ys = [289, 350, 400, 450, 509]
     assert _retarget_within_bob(509, ys) == 509 - PERTURBATION_BOB_MARGIN
     assert _retarget_within_bob(290, ys) == 289 + PERTURBATION_BOB_MARGIN
 
 
 def test_retarget_leaves_mid_range_target_alone():
-    from minigames.hoops.main import _retarget_within_bob
+    from minigames.hoops.aim import _retarget_within_bob
     assert _retarget_within_bob(400, [289, 350, 400, 450, 509]) == 400
 
 
 def test_retarget_leaves_out_of_range_target_to_clamp_path():
     # Beyond the bob range the existing clamp logic fires (direction
     # bypass + widened tolerance) — retarget must not interfere.
-    from minigames.hoops.main import _retarget_within_bob
+    from minigames.hoops.aim import _retarget_within_bob
     ys = [289, 400, 509]
     assert _retarget_within_bob(600, ys) == 600
     assert _retarget_within_bob(200, ys) == 200
@@ -531,7 +533,7 @@ def test_retarget_leaves_out_of_range_target_to_clamp_path():
 
 def test_retarget_degenerate_range():
     # Range narrower than 2x margin: nothing sensible to do, leave it.
-    from minigames.hoops.main import _retarget_within_bob
+    from minigames.hoops.aim import _retarget_within_bob
     assert _retarget_within_bob(401, [400, 402, 404]) == 401
 
 
@@ -540,14 +542,14 @@ def test_arrival_x_uses_peak_on_backward_bounce():
     clanks (peak_x within 26px of the hoop) bounced backward and the
     rim-height measurement read them as 100-325px short, driving the
     sweep away from correct aim."""
-    from minigames.hoops.main import _shot_arrival_x
+    from minigames.hoops.aim import _shot_arrival_x
     # Shot 8's numbers: rim-height read 372 (post-bounce), peak 572,
     # landing 230 — ball reached the hoop and deflected back.
     assert _shot_arrival_x(372, 572, 230) == 572
 
 
 def test_arrival_x_keeps_rim_height_for_clean_flight():
-    from minigames.hoops.main import _shot_arrival_x
+    from minigames.hoops.aim import _shot_arrival_x
     # Unobstructed overshoot: peak == landing, no backward drift.
     assert _shot_arrival_x(772, 772, 772) == 772
     # Modest drift below the threshold: rim-height stays authoritative.
@@ -555,7 +557,7 @@ def test_arrival_x_keeps_rim_height_for_clean_flight():
 
 
 def test_arrival_x_missing_data_falls_back():
-    from minigames.hoops.main import _shot_arrival_x
+    from minigames.hoops.aim import _shot_arrival_x
     assert _shot_arrival_x(650, None, 300) == 650
     assert _shot_arrival_x(650, 900, None) == 650
     assert _shot_arrival_x(None, None, None) is None
@@ -567,7 +569,7 @@ def test_sweep_step_caps_consecutive_holds():
     re-fired the same target through a 54-shot loop. After
     MAX_CONSECUTIVE_HOLDS in-band misses without a make, the sweep moves
     anyway."""
-    from minigames.hoops.main import _sweep_step, MAX_CONSECUTIVE_HOLDS
+    from minigames.hoops.aim import _sweep_step, MAX_CONSECUTIVE_HOLDS
     holds = 0
     decisions = []
     for _ in range(6):
@@ -585,7 +587,7 @@ def test_sweep_step_caps_consecutive_holds():
 
 
 def test_sweep_step_advance_resets_hold_counter():
-    from minigames.hoops.main import _sweep_step
+    from minigames.hoops.aim import _sweep_step
     # Way-off miss advances and resets regardless of prior holds.
     advance, holds = _sweep_step(900, 600, 1)
     assert advance and holds == 0
@@ -593,7 +595,7 @@ def test_sweep_step_advance_resets_hold_counter():
 
 def test_explore_target_stays_inside_bob_margins():
     import random as _random
-    from minigames.hoops.main import _explore_target, PERTURBATION_BOB_MARGIN
+    from minigames.hoops.aim import _explore_target, PERTURBATION_BOB_MARGIN
     ys = [290, 350, 420, 470, 510]
     rng = _random.Random(0)
     for _ in range(200):
@@ -605,7 +607,7 @@ def test_explore_target_covers_the_range():
     """Sampling must actually spread across the bob range, not cluster —
     the whole point is sweeping (platform_y, vy) space."""
     import random as _random
-    from minigames.hoops.main import _explore_target
+    from minigames.hoops.aim import _explore_target
     ys = [290, 510]
     rng = _random.Random(1)
     samples = [_explore_target(ys, rng=rng) for _ in range(300)]
@@ -614,7 +616,7 @@ def test_explore_target_covers_the_range():
 
 
 def test_explore_target_degenerate_range_returns_none():
-    from minigames.hoops.main import _explore_target
+    from minigames.hoops.aim import _explore_target
     assert _explore_target([400, 402, 405]) is None
 
 
@@ -648,7 +650,7 @@ def test_crossing_candidates_from_triangle_wave():
     """#38 candidate builder: a triangle-wave bob yields candidates on
     both directions with sensible vy signs (positive = downward), and
     buckets dedupe repeated crossings."""
-    from minigames.hoops.main import _crossing_candidates
+    from minigames.hoops.motion import _crossing_candidates
     samples = []
     t = 0.0
     y = 300
@@ -672,7 +674,7 @@ def test_crossing_candidates_from_triangle_wave():
 
 
 def test_crossing_candidates_empty_for_static_platform():
-    from minigames.hoops.main import _crossing_candidates
+    from minigames.hoops.motion import _crossing_candidates
     samples = [(i * 0.25, 136, 400) for i in range(60)]
     assert _crossing_candidates(samples) == []
 
@@ -695,7 +697,7 @@ def test_score_implies_prev_make():
     shot made (observed 2026-06-10 12:36 shot 12: 10->11 with post-OCR
     dropped). Prompt-up pre-reads never count; confirmed makes and
     larger jumps don't trigger."""
-    from minigames.hoops.main import _score_implies_prev_make
+    from minigames.hoops.make_detection import _score_implies_prev_make
     assert _score_implies_prev_make(False, False, 11, 10)    # the shot-12 case
     assert _score_implies_prev_make(None, False, 12, 10)     # +2 (two-pointer)
     assert not _score_implies_prev_make(True, False, 11, 10)   # prev confirmed
@@ -703,3 +705,53 @@ def test_score_implies_prev_make():
     assert not _score_implies_prev_make(False, False, None, 10)
     assert not _score_implies_prev_make(False, False, 10, 10)  # no advance
     assert not _score_implies_prev_make(False, False, 17, 10)  # OCR-jump garbage
+
+
+def test_clamp_to_bob_only_moves_unreachable_targets():
+    from minigames.hoops.aim import _clamp_to_bob
+    ys = [289, 400, 509]
+    assert _clamp_to_bob(400, ys) == (400, False)
+    assert _clamp_to_bob(509, ys) == (509, False)
+    assert _clamp_to_bob(600, ys) == (509, True)
+    assert _clamp_to_bob(200, ys) == (289, True)
+
+
+def _flight(at_rim, peak, landing):
+    return {"ball_x_at_rim_height": at_rim, "ball_peak_x": peak, "ball_landing_x": landing}
+
+
+def test_after_shot_make_resets_the_hoop():
+    from minigames.hoops.aim import _HoopTracking
+    tracking = _HoopTracking(key=(700, 400), misses=3, holds=1, shots=4, pending_nudge_arm="nudge")
+    tracking.after_shot(True, 5, 700, _flight(700, 700, 700))
+    assert tracking == _HoopTracking()
+
+
+def test_after_shot_miss_holds_or_advances_the_sweep():
+    from minigames.hoops.aim import _HoopTracking
+    tracking = _HoopTracking(key=(700, 400))
+    tracking.after_shot(False, 1, 700, _flight(690, 690, 690))  # in-band: re-fire
+    assert (tracking.misses, tracking.holds) == (0, 1)
+    tracking.after_shot(False, 2, 700, _flight(400, 400, 400))  # way short: step
+    assert (tracking.misses, tracking.holds) == (1, 0)
+
+
+def test_after_shot_back_rim_arm_alternates_and_clears():
+    from minigames.hoops.aim import _HoopTracking
+    tracking = _HoopTracking(key=(700, 400))
+    bounce_out = _flight(500, 750, 500)
+    tracking.after_shot(False, 2, 700, bounce_out)
+    assert tracking.pending_nudge_arm == "nudge"
+    tracking.after_shot(False, 3, 700, bounce_out)
+    assert tracking.pending_nudge_arm == "control"
+    tracking.after_shot(False, 4, 700, _flight(400, 400, 400))
+    assert tracking.pending_nudge_arm is None
+
+
+def test_lives_diff_needs_a_populated_region():
+    from minigames.hoops.make_detection import _lives_diff
+    blank, digit = np.full((10, 20), 9, np.uint8), _fake_score_crop(1)
+    assert _lives_diff(None, digit) is None
+    assert _lives_diff(blank, blank) is None
+    assert _lives_diff(digit, digit) == 0.0
+    assert _lives_diff(blank, digit) > 3

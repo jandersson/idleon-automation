@@ -1,14 +1,10 @@
 """Tests for the hoops 20-make oval-phase helpers (#59) — pure logic."""
 import numpy as np
 
-from minigames.hoops.main import (
-    OVAL_X_RANGE_PX,
-    _platform_velocity_x,
-    _platform_x_range,
-    _platform_recently_moving,
-    _oval_active,
-    _log_shot_result,
+from minigames.hoops.motion import (
+    OVAL_X_RANGE_PX, _platform_velocity_x, _platform_x_range, _platform_recently_moving, _oval_active,
 )
+from minigames.hoops.make_detection import _log_shot_result
 
 
 def _score_crop(cols):

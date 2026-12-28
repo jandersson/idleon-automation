@@ -144,7 +144,7 @@ _LATE_COLUMNS = [
     # for the future 2-D aim model (#59).
     ("oval_active", "INTEGER"),
     # Hoop HORIZONTAL motion at fire (#76). The aim locks hoop_x once at
-    # target-set (main.py find_rim, ~L1574) and the ball is airborne ~1.5s
+    # target-set (find_rim in main.py) and the ball is airborne ~1.5s
     # more, so a horizontally-oscillating hoop is elsewhere by arrival —
     # make_prob is fed a stale single-frame hoop_x. These quantify it from a
     # throttled rim-position buffer (mirrors range_samples for the platform):

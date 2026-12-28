@@ -1,8 +1,8 @@
-"""Tests for hoops detector.score_changed — binarized pixel diff."""
+"""Tests for score_changed on hoops-style score crops — binarized pixel diff."""
 import cv2
 import numpy as np
 
-from minigames.hoops.detector import score_changed, score_region
+from common.score_diff import score_changed, score_region
 
 
 def _make_grayscale_with_text(text: str, size=(80, 30)):

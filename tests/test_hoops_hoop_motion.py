@@ -5,7 +5,7 @@ moving hoop is stale by the time the ball arrives ~1.5s later. _hoop_motion
 summarises a throttled rim buffer per shot (hoop_vx, oscillation range,
 freshest x) — instrumentation only; the aim path is unchanged.
 """
-from minigames.hoops.main import _hoop_motion
+from minigames.hoops.motion import _hoop_motion
 
 
 def _buf(xs, dt=0.1, y=300):

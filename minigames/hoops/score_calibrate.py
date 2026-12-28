@@ -8,8 +8,8 @@ sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 
 from common.capture import grab_region
 from common.regions import get_region
+from common.score_diff import score_region
 from common.window import get_bounds
-from minigames.hoops.detector import score_region
 from minigames.hoops.main import WINDOW_TITLE
 
 _HERE = Path(__file__).parent
