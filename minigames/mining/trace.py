@@ -15,7 +15,6 @@ Failsafe: slam mouse to any screen corner to abort early.
 import argparse
 import json
 import sys
-import threading
 import time
 from datetime import datetime
 from pathlib import Path
@@ -28,11 +27,9 @@ sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 
 from common.capture import grab_region
 from common.input import check_failsafe, click as bot_click
-from common.regions import get_region
 from common.session_log import session_log
 from common.window import get_bounds, WindowNotFoundError
-from minigames.mining.detector import find_play_button
-from minigames.mining.main import WINDOW_TITLE
+from minigames.mining.main import WINDOW_TITLE, locate_start_button
 
 _HERE = Path(__file__).parent
 LOGS_DIR = _HERE / "assets" / "logs"
@@ -58,43 +55,23 @@ def run():
 
 def _run_inner(args):
     try:
-        left, top, width, height = get_bounds(WINDOW_TITLE)
+        win = get_bounds(WINDOW_TITLE)
     except WindowNotFoundError as e:
         print(e)
         return
 
-    if args.no_bot_click:
-        btn_cx_rel = btn_cy_rel = None
-        print(f"Window {WINDOW_TITLE!r} at ({left},{top}) size {width}x{height}")
-        print(f"Startup: {args.startup:.0f}s — alt-tab to the game.")
-        print(f"Manual mode: you play, bot only records {args.seconds:.0f}s of frames @ "
-              f"{args.interval*1000:.0f}ms + click timestamps.")
-        print("Slam mouse to any screen corner to abort.\n")
-    else:
+    start = None
+    if not args.no_bot_click:
         # Prefer template-matched Play Game (works across environments).
         # Fall back to the saved regions.json rectangle if the live grab
         # doesn't find a match (prompt not on-screen yet, button visually
         # different, etc.) — region picker is still useful as a backstop.
-        frame_bgra = grab_region(left, top, width, height)
-        frame = cv2.cvtColor(frame_bgra, cv2.COLOR_BGRA2BGR)
-        matched = find_play_button(frame)
-        if matched is not None:
-            btn_cx_rel, btn_cy_rel = matched
-            source = "template"
-        else:
-            start_btn = get_region(_HERE, "start_button", width, height)
-            if start_btn is None:
-                print("Play Game not template-matched and no 'start_button' region "
-                      "saved. Run mining-pick-start-button first.")
-                return
-            btn_cx_rel = start_btn["left"] + start_btn["width"] // 2
-            btn_cy_rel = start_btn["top"] + start_btn["height"] // 2
-            source = "region"
-        print(f"Window {WINDOW_TITLE!r} at ({left},{top}) size {width}x{height}")
-        print(f"Start button center ({source}, window-rel): ({btn_cx_rel}, {btn_cy_rel})")
-        print(f"Startup: {args.startup:.0f}s — bring the minigame Start prompt on-screen.")
-        print(f"Bot will click Start, then capture for {args.seconds:.0f}s @ {args.interval*1000:.0f}ms intervals.")
-        print("Slam mouse to any screen corner to abort.\n")
+        start = locate_start_button(win)
+        if start is None:
+            print("Play Game not template-matched and no 'start_button' region "
+                  "saved. Run mining-pick-start-button first.")
+            return
+    _print_plan(args, win, start)
 
     for s in range(int(args.startup), 0, -1):
         print(f"  starting in {s}...")
@@ -106,8 +83,59 @@ def _run_inner(args):
     print(f"Writing frames to {out_dir}")
 
     click_log: list[dict] = []
-    click_lock = threading.Lock()
+    if start is None:
+        # Manual mode — T=0 is just the moment after startup countdown.
+        t0 = time.time()
+    else:
+        # Fire the Start click. T=0 is the moment immediately after this
+        # click returns.
+        x_rel, y_rel, _ = start
+        print(f"Clicking Start at screen ({win[0] + x_rel}, {win[1] + y_rel})")
+        # No jitter for the UI button click — see _click_start_button in main.py
+        bot_click(win[0] + x_rel, win[1] + y_rel, jitter=0)
+        t0 = time.time()
+        click_log.append({
+            "t_rel": 0.0,
+            "x_rel": x_rel,
+            "y_rel": y_rel,
+            "source": "bot:start",
+        })
 
+    listener = _start_click_listener(click_log, t0)
+    aborted = False
+    n_frames = int(args.seconds / args.interval)
+    frame_times: list[float] = []
+    try:
+        aborted = _record_frames(n_frames, args.interval, out_dir, t0, frame_times)
+    except KeyboardInterrupt:
+        print("Interrupted — saving what we have.")
+        aborted = True
+    finally:
+        listener.stop()
+        listener.join(timeout=1)
+        _write_metadata(out_dir, args, win[2], win[3], frame_times,
+                        list(click_log), aborted)
+        print(f"\nWrote {len(frame_times)} frames to {out_dir}")
+
+
+def _print_plan(args, win, start) -> None:
+    left, top, width, height = win
+    print(f"Window {WINDOW_TITLE!r} at ({left},{top}) size {width}x{height}")
+    if start is None:
+        print(f"Startup: {args.startup:.0f}s — alt-tab to the game.")
+        print(f"Manual mode: you play, bot only records {args.seconds:.0f}s of frames @ "
+              f"{args.interval*1000:.0f}ms + click timestamps.")
+    else:
+        x_rel, y_rel, rect = start
+        source = "template" if rect is None else "region"
+        print(f"Start button center ({source}, window-rel): ({x_rel}, {y_rel})")
+        print(f"Startup: {args.startup:.0f}s — bring the minigame Start prompt on-screen.")
+        print(f"Bot will click Start, then capture for {args.seconds:.0f}s @ {args.interval*1000:.0f}ms intervals.")
+    print("Slam mouse to any screen corner to abort.\n")
+
+
+def _start_click_listener(click_log: list[dict], t0: float):
+    """Append every left-click inside the game window to click_log."""
     def on_click(screen_x: int, screen_y: int, button, pressed: bool) -> None:
         if not pressed or button != pynput.mouse.Button.left:
             return
@@ -117,67 +145,37 @@ def _run_inner(args):
             return
         if not (wl <= screen_x <= wl + ww and wt <= screen_y <= wt + wh):
             return
-        with click_lock:
-            click_log.append({
-                "t_rel": round(time.time() - t0, 3),
-                "x_rel": int(screen_x - wl),
-                "y_rel": int(screen_y - wt),
-                "source": "human",
-            })
-
-    if btn_cx_rel is None:
-        # Manual mode — T=0 is just the moment after startup countdown.
-        t0 = time.time()
-    else:
-        # Fire the Start click. T=0 is the moment immediately after this
-        # click returns.
-        btn_screen_x = left + btn_cx_rel
-        btn_screen_y = top + btn_cy_rel
-        print(f"Clicking Start at screen ({btn_screen_x}, {btn_screen_y})")
-        # No jitter for the UI button click — see _click_start_button in main.py
-        bot_click(btn_screen_x, btn_screen_y, jitter=0)
-        t0 = time.time()
         click_log.append({
-            "t_rel": 0.0,
-            "x_rel": btn_cx_rel,
-            "y_rel": btn_cy_rel,
-            "source": "bot:start",
+            "t_rel": round(time.time() - t0, 3),
+            "x_rel": int(screen_x - wl),
+            "y_rel": int(screen_y - wt),
+            "source": "human",
         })
 
     listener = pynput.mouse.Listener(on_click=on_click)
     listener.start()
+    return listener
 
-    aborted = False
-    n_frames = int(args.seconds / args.interval)
-    frame_times: list[float] = []
-    try:
-        for i in range(n_frames):
-            try:
-                check_failsafe()
-            except pyautogui.FailSafeException:
-                print("Failsafe triggered — stopping early.")
-                aborted = True
-                break
-            try:
-                wl, wt, ww, wh = get_bounds(WINDOW_TITLE)
-            except WindowNotFoundError:
-                print("Game window lost — stopping.")
-                aborted = True
-                break
-            frame = grab_region(wl, wt, ww, wh)
-            bgr = cv2.cvtColor(frame, cv2.COLOR_BGRA2BGR)
-            cv2.imwrite(str(out_dir / f"frame_{i:04d}.png"), bgr)
-            frame_times.append(round(time.time() - t0, 3))
-            time.sleep(args.interval)
-    except KeyboardInterrupt:
-        print("Interrupted — saving what we have.")
-        aborted = True
-    finally:
-        listener.stop()
-        listener.join(timeout=1)
-        _write_metadata(out_dir, args, width, height, frame_times,
-                        list(click_log), aborted)
-        print(f"\nWrote {len(frame_times)} frames to {out_dir}")
+
+def _record_frames(n_frames: int, interval: float, out_dir, t0: float,
+                   frame_times: list[float]) -> bool:
+    """Save a frame per interval, adding its time to frame_times. True when cut short."""
+    for i in range(n_frames):
+        try:
+            check_failsafe()
+        except pyautogui.FailSafeException:
+            print("Failsafe triggered — stopping early.")
+            return True
+        try:
+            win = get_bounds(WINDOW_TITLE)
+        except WindowNotFoundError:
+            print("Game window lost — stopping.")
+            return True
+        bgr = cv2.cvtColor(grab_region(*win), cv2.COLOR_BGRA2BGR)
+        cv2.imwrite(str(out_dir / f"frame_{i:04d}.png"), bgr)
+        frame_times.append(round(time.time() - t0, 3))
+        time.sleep(interval)
+    return False
 
 
 def _write_metadata(out_dir, args, win_w, win_h, frame_times, clicks, aborted):

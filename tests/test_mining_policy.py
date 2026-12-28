@@ -535,3 +535,20 @@ def test_ore_fire_pick_defaults_when_blind_or_clear():
     # (the window-entry default behaviour, preserved).
     far = {"kind": "pit", "distance_px": 400, "width": 50}
     assert ore_fire_pick(100.0, [far], 55, 96, 25) == 96
+
+
+def test_jump_windows_move_only_the_top_of_the_obstacle_ahead():
+    """A pit ahead gets the landing-targeted top (aware of the gap to the next
+    obstacle), an ore the placed fire distance; the other window stays scaled."""
+    from minigames.mining.main import _jump_windows
+    pit = {"kind": "pit", "x": 200, "distance_px": 40, "width": 50}
+    nxt = {"kind": "pit", "x": 280, "distance_px": 120, "width": 30}
+    scaled = _jump_windows([], 100.0)
+    assert _jump_windows([pit], 100.0) == {**scaled, "trig_max": 40}
+    assert _jump_windows([pit, nxt], 100.0) == {**scaled, "trig_max": 46}
+    assert _jump_windows([pit, nxt], None) == _jump_windows([], None)   # warming up
+    ore = {"kind": "ore", "x": 230, "distance_px": 70, "width": 20}
+    beyond = {"kind": "pit", "x": 330, "distance_px": 170, "width": 40}
+    at_ref = _jump_windows([], SCROLL_V_REF_ORE)
+    assert _jump_windows([ore], SCROLL_V_REF_ORE) == at_ref
+    assert _jump_windows([ore, beyond], SCROLL_V_REF_ORE) == {**at_ref, "ore_trig_max": 58}

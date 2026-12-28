@@ -188,7 +188,7 @@ class PlankLock:
 #
 # Velocity is measured in px/SECOND against wall-clock time, not px/frame —
 # per-frame units would silently rescale with every loop-speed change (the
-# darts px/poll lesson, CLAUDE.md "Units").
+# darts px/poll lesson, AGENTS.md "Units").
 
 # Speeds the static distance constants were tuned at. The pit window [20,30]
 # comes from the Run-11 absolute-time derivation at v~79 (trace
