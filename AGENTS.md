@@ -276,7 +276,9 @@ investigations:
   (settled 2026-06-10, issue #26): dy ≤ 0 at fire ≈ release pass
   (~90%+ hit), dy > 0 ≈ up-swing (~0%). The release threshold adapts
   per spawn (template peaks differ by spawn); the dy-gate, not the
-  threshold, vets the moment.
+  threshold, vets the moment. A skipped pass keeps the adapted threshold
+  only above conf 0.62 (`STILL_CONF_MAX`): scenery (0.563-0.586) and a
+  held player pose (up to 0.611) match there in poll after poll.
 - **Units (since 2026-06-10): the live arm-motion signal is vy in
   px/SECOND**, cadence-invariant (`arm_motion.centroid_vy_px_s`,
   logged as `arm_centroid_vy_at_fire`). Historical dy figures in this

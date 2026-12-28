@@ -71,39 +71,53 @@ to a time-accumulated ramp applied at chop events (see `chopping_notes.md`).
       fire-pause code in `minigames/chopping/main.py`, disabled since the
       result. To repeat it at high speed, start from 27c9768.
 
-## Bot split: bugs found and left as they were (2026-12-28)
+## Bot split: bugs found and fixed (2026-12-28)
 
-Each bot's loop became a run class (`DartsRun`, `FishingRun`, …) with replays
-giving the same clicks, prints and DB rows as before, so these older bugs are
-still there. Each one gets an issue.
+Splitting each bot's loop into a run class (`DartsRun`, `FishingRun`, …) kept
+these older bugs. They were fixed right after, each with a test that fails on
+the old code (except the hoops tolerance, which changes nothing).
 
 **Hoops**
 
-- [ ] `hoops-observe` logs nothing: `observe.py` unpacks two values from
+- [x] `hoops-observe` logs nothing: `observe.py` unpacks two values from
       `find_rim`, which returns three, so every click raises and is swallowed.
-- [ ] Without a picked score region, `_log_shot_result` returns before
+- [x] Without a picked score region, `_log_shot_result` returns before
       counting the attempt. Every shot gets `shot_idx=1`, and the back-rim A/B
       (#97) always picks "control".
-- [ ] `max(Y_TOLERANCE, 6)` is meant to widen the window for clamped targets,
+- [x] `max(Y_TOLERANCE, 6)` is meant to widen the window for clamped targets,
       but `Y_TOLERANCE` is already 6.
 
 **Darts**
 
-- [ ] The game-over exit doesn't commit, so the polls since the last throw are
+- [x] The game-over exit doesn't commit, so the polls since the last throw are
       lost when the DB closes.
-- [ ] Skipping a pass resets the no-pose timer, which also cancels the
+- [x] Skipping a pass resets the no-pose timer, which also cancels the
       threshold adapted to that spawn. The next pass is held to the full
       threshold again. Possibly part of the stalls in #64.
-- [ ] `match_streak_len_before_fire` is 1 and `prev_match_y` NULL in all 1,185
+- [x] `match_streak_len_before_fire` is 1 and `prev_match_y` NULL in all 1,185
       rows that have them: the streak only counts at a fire and is reset after.
-- [ ] A poll INSERT and a print run between the fire decision and the click.
-- [ ] Unreadable wind is printed as "calm". The DB row correctly gets NULL.
-- [ ] The calm-air A/B (#48) splits 3:4, not 50/50, because every eighth throw
+- [x] A poll INSERT and a print run between the fire decision and the click.
+- [x] Unreadable wind is printed as "calm". The DB row correctly gets NULL.
+- [x] The calm-air A/B (#48) splits 3:4, not 50/50, because every eighth throw
       explores and always takes a band slot.
 
 **Mining**
 
-- [ ] `--watch` clicks never get an outcome (all 35 human rows are NULL): the
+- [x] `--watch` clicks never get an outcome (all 35 human rows are NULL): the
       listener appends to a list that `settle` has already replaced.
-- [ ] A slam while the plank is lost for a frame clicks and then crashes,
+- [x] A slam while the plank is lost for a frame clicks and then crashes,
       because `log_fired` subtracts from a missing `plank_y`.
+
+**Found while fixing, still open** (each one gets an issue)
+
+- [ ] Mining: one death is often logged as several. In `_settle_outcomes`
+      every click past the settle delay becomes 'died' once the cart is gone,
+      not only the last one: 9 of the 15 bot runs with a death have two or
+      three such rows (26 in all). `survival_rate_by_distance` reads too low.
+- [ ] Hoops: `hoops-observe` stores `made=0` when it can't read a score or no
+      region is picked. It should be NULL. It reads with `read_score` only,
+      while the bot tries the digit templates first.
+- [ ] Darts: `MIN_RELEASE_THRESHOLD` (0.55) is below what scenery scores
+      (0.563-0.586), so an adapted threshold can throw on it. Two logged throws
+      did. A floor of 0.59 stops that, but spawns that peak at 0.58-0.62 would
+      no longer adapt.
