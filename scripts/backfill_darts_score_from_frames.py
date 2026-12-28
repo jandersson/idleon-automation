@@ -32,7 +32,7 @@ from common.regions import get_region
 from common.score_template_ocr import (
     extract_digit_components, load_templates, match_digit,
 )
-from minigames.darts.main import STRIPE_COLOR_BY_INCREMENT
+from minigames.darts.score import STRIPE_COLOR_BY_INCREMENT
 
 _DARTS = ROOT / "minigames" / "darts"
 DB_PATH = _DARTS / "assets" / "darts.db"

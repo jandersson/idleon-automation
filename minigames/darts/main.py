@@ -1,5 +1,7 @@
-import time
+import sqlite3
 import sys
+import time
+from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
@@ -12,21 +14,16 @@ from common.capture import grab_region
 from common.input import click, check_failsafe, press_key
 from common.monitor import make_shot_dir, save_frame, save_meta
 from common.regions import get_region
-from common.score_diff import capture_region_gray
+from common.score_diff import capture_region_gray, score_changed, score_region
 from common.session_log import session_log
 from common.window import get_bounds, WindowNotFoundError
-from common.score_ocr import template_then_tesseract
-from common.dart_trajectory import analyse_throw_dir
+from common.dart_trajectory import analyse_throw_dir, summarise_trajectory
 from common.git_info import current_code_commit
 from common.auto_commit import commit_file_if_changed
-from minigames.darts.detector import find_release_pose, find_game_over, find_celebration, score_region, score_changed
-from minigames.darts.wind import parse_wind
+from minigames.darts.arm_motion import ArmTracker
+from minigames.darts.detector import find_release_pose, find_game_over, find_celebration
+from minigames.darts.score import read_throw_score
 from minigames.darts.shot_log import open_db, log_throw, log_poll, calm_ab_counts
-from minigames.darts.arm_motion import (
-    REF_MOTION_DT_S,
-    centroid_vy_px_s,
-    compute_arm_centroid,
-)
 from minigames.darts.stripe_model import (
     GRAY_DEAD_AFTER_HITS,
     MIN_SAMPLES as STRIPE_MIN_SAMPLES,
@@ -37,6 +34,14 @@ from minigames.darts.stripe_model import (
     model_vy_band,
     regime_for_hits,
 )
+from minigames.darts.wind import (
+    crop_wind,
+    describe_wind,
+    load_wind_samples,
+    match_or_save_wind_sample,
+    parse_wind,
+    wind_diff,
+)
 
 _HERE = Path(__file__).parent
 LOGS_DIR = _HERE / "assets" / "logs"
@@ -45,8 +50,6 @@ REPO_ROOT = _HERE.parent.parent
 
 WINDOW_TITLE = "Legends Of Idleon"
 POLL_INTERVAL = 0.02
-
-read_score = template_then_tesseract(_HERE / "assets" / "digit_templates")
 
 # Template-match confidence threshold for the release pose. The hand sweeps
 # through other angles where the template matches weakly; threshold gates
@@ -59,6 +62,10 @@ RELEASE_THRESHOLD = 0.7
 # as misses. Real misses sit at exactly 0.0, so the floor for "something
 # happened" is well below 1.0. Single-digit score region (40×17 px) means
 # even a full digit change only flips a small fraction of pixels.
+# Darts previously used a non-binarized diff with threshold
+# 5.0; the common version is binarized with threshold 3.0 (same as hoops post-
+# noise-fix). Keeping the same behavior is preferable since both bots crop the
+# same kind of in-game UI text.
 SCORE_CHANGE_THRESHOLD = 1.0
 
 # Steam screenshot on Nine Dart Finish completion. When enabled, the bot
@@ -88,7 +95,6 @@ POST_THROW_COOLDOWN = 1.5
 # Score and wind regions are loaded fresh from regions.json each call (using
 # current window dims) so they survive the user resizing the game window.
 # Pick via darts-pick-score-region / darts-pick-wind-region.
-WIND_SAMPLES_DIR = Path(__file__).parent / "assets" / "wind_samples"
 WIND_DEDUP_THRESHOLD = 5.0  # mean pixel diff above this = new wind state
 
 # When enabled, every throw writes a per-throw subfolder under assets/monitor/
@@ -229,7 +235,7 @@ def _is_noise_vy(arm_centroid_vy: int | None) -> bool:
 
 # vy-band aim (#41 step 1): WITHIN the release pass, where the click
 # lands steers the arc — vy near 0-from-below = late-pass = flat arc =
-# mid-board red/bullseye (see CLAUDE.md darts findings). Prefer fires
+# mid-board red/bullseye (see AGENTS.md darts findings). Prefer fires
 # inside the band; skip up to MAX_AIM_SKIPS passes waiting for one (a
 # skipped pass costs one ~2-4s swing cycle), then take any valid pass
 # rather than starve. Every EXPLORE_EVERY_N-th throw fires on the
@@ -326,176 +332,16 @@ def _aim_fire_decision(
         return True, "fallback"
     return False, None
 
-# Stripe color → score-increment mapping (confirmed 2026-05-24 from user
-# session reporting 3 red/bullseye hits + the +1/+2/+3/+5 stripe values
-# in STRATEGY.md). Lookup is increment → color so log_throw can derive
-# stripe_color directly from score_increment without OCR-color detection.
-STRIPE_COLOR_BY_INCREMENT: dict[int, str] = {
-    5: "red",     # bullseye, center stripe
-    3: "green",
-    2: "yellow",
-    1: "gray",
-}
 
-# Valid post-throw score increments. Tesseract loves misreading the +5
-# bullseye as e.g. 195 or -4 (and occasionally NULL); constraining the
-# increment to this set lets us reject obviously wrong OCR reads and
-# vote among candidates that pass the sanity check.
-VALID_SCORE_INCREMENTS = frozenset(STRIPE_COLOR_BY_INCREMENT.keys())
-
-
-def _pick_best_score_after(
-    score_before_int: int | None,
-    post_readings: list,
-) -> tuple:
-    """Choose (score_after_int, score_increment) from a list of OCR
-    candidates by requiring the increment to be in VALID_SCORE_INCREMENTS.
-    Vote among valid candidates by frequency; return (None, None) when
-    nothing passes the sanity check (#78) — the score can only move by
-    +1/+2/+3/+5 per throw, so an out-of-set reading (e.g. a doubled-digit
-    10/20 misread) is a misread, not data. hit/miss is captured separately
-    by the score-region diff, so dropping it loses nothing.
-
-    Returns (best_after, best_increment). When score_before_int is None we
-    can't compute an increment, so we return the last reading with
-    increment None; otherwise either being None means no usable candidate.
-    """
-    from collections import Counter
-    if score_before_int is None:
-        for c in reversed(post_readings):
-            if c is not None:
-                return c, None
-        return None, None
-    valid = [(c - score_before_int, c) for c in post_readings
-             if c is not None and (c - score_before_int) in VALID_SCORE_INCREMENTS]
-    if valid:
-        incr_counts = Counter(t[0] for t in valid)
-        best_incr = incr_counts.most_common(1)[0][0]
-        best_after = next(a for i, a in valid if i == best_incr)
-        return best_after, best_incr
-    # No valid increment: an out-of-set reading (e.g. a doubled-digit
-    # 10/20 misread) is untrustworthy, so return unknown for both rather
-    # than logging a bogus increment (#78). hit/miss is unaffected — it's
-    # read from the score-region diff (diff_changed), not this value.
-    return None, None
-
-
-def crop_wind(frame_bgra) -> np.ndarray | None:
-    """BGR crop of the picked wind region, or None when it isn't picked."""
-    bgr = cv2.cvtColor(frame_bgra, cv2.COLOR_BGRA2BGR)
-    h_img, w_img = bgr.shape[:2]
-    region = get_region(_HERE, "wind", w_img, h_img)
-    if region is None:
-        return None
-    x0 = max(0, region["left"])
-    y0 = max(0, region["top"])
-    x1 = min(w_img, region["left"] + region["width"])
-    y1 = min(h_img, region["top"] + region["height"])
-    return bgr[y0:y1, x0:x1]
-
-
-def _match_or_save_wind_sample(wind_crop: np.ndarray, seen: list) -> str | None:
-    """Return the name of the saved wind sample this crop matches, saving
-    it as a new sample first when the state hasn't been seen before.
-
-    `seen` holds (name, image) pairs and is mutated in place. The name is
-    what log_throw records as wind_sample — without it the throws table
-    can't answer "what does wind state X do to landing_x", which is the
-    input the wind-conditioned release predictor needs (the column was
-    silently NULL on every throw before 2026-06-10).
-
-    Returns None when there's no wind crop (wind region not picked).
-    """
-    if wind_crop is None or wind_crop.size == 0:
-        return None
-    for name, ref in seen:
-        if ref.shape != wind_crop.shape:
-            continue
-        diff = float(cv2.absdiff(wind_crop, ref).astype(np.float32).mean())
-        if diff < WIND_DEDUP_THRESHOLD:
-            return name
-    WIND_SAMPLES_DIR.mkdir(parents=True, exist_ok=True)
-    # Index suffix: the bare %H%M%S stamp collided (and silently
-    # overwrote) when two new states arrived within one second.
-    stamp = datetime.now().strftime("%H%M%S")
-    name = f"sample_{stamp}_{len(seen):03d}.png"
-    cv2.imwrite(str(WIND_SAMPLES_DIR / name), wind_crop)
-    seen.append((name, wind_crop))
-    return name
-
-
-def _load_existing_wind_samples() -> list:
-    if not WIND_SAMPLES_DIR.exists():
-        return []
-    samples = []
-    for p in sorted(WIND_SAMPLES_DIR.glob("*.png")):
-        img = cv2.imread(str(p), cv2.IMREAD_COLOR)
-        if img is not None:
-            samples.append((p.name, img))
-    return samples
-
-
-def _save_monitor_throw(
-    throw_idx: int,
-    pre_frame_bgra: np.ndarray,
-    pose: tuple[int, int],
-    conf: float,
-    wind_crop: np.ndarray | None,
-    post_frame_bgra: np.ndarray,
-    score_before,
-    score_after,
-    score_diff: float | None,
-    score_changed_flag: bool | None,
-    sub: Path | None = None,
-) -> Path:
-    # When the caller has already allocated the throw folder (e.g. to
-    # write flight frames during the cooldown), reuse it instead of
-    # creating a new one — keeps everything for one throw in one place.
-    if sub is None:
-        sub = make_shot_dir(MONITOR_DIR, throw_idx, prefix="throw")
-    save_frame(sub / "pre_throw.png", pre_frame_bgra)
-    save_frame(sub / "post_throw.png", post_frame_bgra)
-    if wind_crop is not None and wind_crop.size > 0:
-        cv2.imwrite(str(sub / "wind.png"), wind_crop)
-    save_meta(
-        sub / "meta.txt",
-        timestamp=datetime.now().isoformat(),
-        release_pose=f"({pose[0]},{pose[1]})",
-        release_conf=f"{conf:.3f}",
-        score_diff=score_diff if score_diff is not None else "n/a",
-        score_changed=score_changed_flag if score_changed_flag is not None else "n/a",
-    )
-    return sub
-
-
-def _capture_score(left: int, top: int, width: int, height: int):
-    return capture_region_gray(_HERE, "score", left, top, width, height)
-
-
-def _log_shot_result(stats: dict, before, after) -> None:
-    if before is None or after is None:
-        return
-    changed, diff = score_changed(before, after, threshold=SCORE_CHANGE_THRESHOLD)
-    stats["attempts"] += 1
-    if changed:
-        stats["makes"] += 1
-        stats["streak"] = stats.get("streak", 0) + 1
-        streak = stats["streak"]
-        suffix = f" | streak {streak}" if streak >= 2 else ""
-        print(f"  [score] HIT (diff={diff:.1f}) | session {stats['makes']}/{stats['attempts']}{suffix}")
-        if STEAM_SCREENSHOT_ON_NINE_DART and streak == NINE_DART_STREAK:
-            print(f"  [nine-dart] {NINE_DART_STREAK}-hit streak reached — pressing F12 for Steam screenshot")
-            press_key("f12")
-            # Don't reset — Steam dedupes its own screenshot key, but we
-            # also don't want to spam if the streak continues past 9.
-            # Reset the counter so the next screenshot only fires after
-            # another full streak.
-            stats["streak"] = 0
-    else:
-        if stats.get("streak", 0) > 0:
-            print(f"  [streak] reset (was {stats['streak']})")
-        stats["streak"] = 0
-        print(f"  [score] miss (diff={diff:.1f}) | session {stats['makes']}/{stats['attempts']}")
+def _describe_band(model_aim: tuple | None, calm_ab_arm: str | None) -> str:
+    """The band a skipped pass was held against, for the log. `model_aim`
+    is model_vy_band's result, None when the static band applies."""
+    if model_aim is None or calm_ab_arm == "band":
+        tag = "band_ab" if calm_ab_arm == "band" else "band"
+        return f"{tag} [{VY_AIM_LO},{VY_AIM_HI}] px/s"
+    (lo, hi), best_vy, best_ev = model_aim
+    tag = "model_ab" if calm_ab_arm == "model" else "model"
+    return f"{tag} band [{lo},{hi}] px/s (best vy={best_vy}, ev={best_ev:.2f})"
 
 
 def _next_red_streak(prev: int, bullseye: int | None) -> int:
@@ -509,62 +355,127 @@ def _next_red_streak(prev: int, bullseye: int | None) -> int:
     return prev + 1 if bullseye == 1 else 0
 
 
-def run():
-    with session_log(LOGS_DIR) as log_path:
-        print(f"Session log: {log_path}")
-        session_started = datetime.now().isoformat(timespec="seconds")
-        code_commit = current_code_commit(REPO_ROOT)
-        if code_commit:
-            print(f"Code commit: {code_commit}")
-        throw_db = open_db(THROW_DB_PATH)
-        # E[stripe] GP (#41 step 3): wind-conditioned dy band. Fitted
-        # once per session — the training set only grows between
-        # sessions, and a startup fit keeps the poll loop allocation-free.
-        ev_rows = fetch_stripe_rows(throw_db)
-        ev_model = fit_regime_models(ev_rows)
-        if ev_model is None:
-            print(f"stripe EV model: data floor not met ({len(ev_rows)} rows "
-                  f"< {STRIPE_MIN_SAMPLES}) — static vy band [{VY_AIM_LO},{VY_AIM_HI}] px/s")
-        else:
-            print(f"stripe EV model: fitted on {len(ev_rows)} throws — "
-                  f"wind-conditioned dy band live (#41 step 3)")
-            print(f"  throw-count gate (#51): gray (+1) -> 0 after hit "
-                  f"{GRAY_DEAD_AFTER_HITS}, tan (+2) -> 0 after hit "
-                  f"{TAN_DEAD_AFTER_HITS} — model re-targets green/red late-game")
-            print(f"  calm-air A/B (#48): wind < {CALM_WIND_MAX} mph alternates "
-                  f"static band (band_ab) vs model (model_ab) by throw parity")
-            n_band_ab, n_model_ab = calm_ab_counts(throw_db, CALM_WIND_MAX)
-            print(f"    progress: {n_band_ab} band_ab / {n_model_ab} model_ab "
-                  f"calm throws logged so far (~50 band_ab needed to compare)")
+def _click_center(bounds: tuple[int, int, int, int]) -> None:
+    left, top, width, height = bounds
+    click(left + width // 2, top + height // 2)
+
+
+def _save_diagnostic(prefix: str, frame: np.ndarray) -> Path:
+    DIAGNOSTICS_DIR.mkdir(parents=True, exist_ok=True)
+    diag = DIAGNOSTICS_DIR / f"{prefix}_{datetime.now():%Y%m%d_%H%M%S}.png"
+    save_frame(diag, frame)
+    return diag
+
+
+def _crop_score(frame: np.ndarray, region: dict | None) -> np.ndarray | None:
+    """Score crop of a grabbed frame, or None when the region isn't picked."""
+    if region is None:
+        return None
+    return score_region(frame, region["left"], region["top"], region["width"], region["height"])
+
+
+def _watch_flight(
+    bounds: tuple[int, int, int, int], flight_dir: Path | None, region: dict | None,
+) -> list:
+    """Wait out the post-throw cooldown; return the score crops seen in it."""
+    # Sample flight frames during the cooldown instead of just sleeping.
+    # Frames go to the throw folder so a later trajectory module can
+    # extract dart-landing-x without a second live session.
+    # Also accumulate score-region crops from those same frames for
+    # multi-pass OCR after the cooldown — costs nothing extra in
+    # capture latency since we've already grabbed the full frame.
+    score_crops = []
+    if MONITOR_FLIGHT and flight_dir is not None:
+        flight_deadline = time.time() + POST_THROW_COOLDOWN + POST_LAND_DELAY
+        flight_idx = 0
+        while time.time() < flight_deadline:
+            check_failsafe()
+            flight_idx += 1
+            frame = grab_region(*bounds)
+            save_frame(flight_dir / f"flight_{flight_idx:03d}.png", frame)
+            score_crops.append(_crop_score(frame, region))
+            time.sleep(FLIGHT_POLL)
+    else:
+        time.sleep(POST_THROW_COOLDOWN)
+        time.sleep(POST_LAND_DELAY)
+    return score_crops
+
+
+def _analyse_flight(flight_dir: Path | None) -> dict:
+    """Trajectory analysis on the captured flight frames — angle, apex,
+    landing. The empty summary if no flight frames were captured this
+    throw or the dart wasn't detected in any frame."""
+    if MONITOR_FLIGHT and flight_dir is not None:
         try:
-            _run_inner(session_started, throw_db, code_commit, ev_model)
-        finally:
-            throw_db.close()
-            # The DB is tracked so other machines get session data via
-            # `git pull`. Safe to commit here: the connection is closed.
-            commit_file_if_changed(
-                REPO_ROOT,
-                "minigames/darts/assets/darts.db",
-                "chore(darts): refresh darts.db (auto)",
-            )
+            return analyse_throw_dir(flight_dir)
+        except Exception as e:
+            print(f"  [trajectory] analysis failed (non-fatal): {e}")
+    return summarise_trajectory([])
 
 
-def _run_inner(
-    session_started: str,
-    throw_db,
-    code_commit: str | None,
-    ev_model: RegimeStripeModel | None = None,
-):
-    print(f"Darts bot starting — tracking window {WINDOW_TITLE!r}. Move mouse to a corner to abort.")
-    time.sleep(2)
+def _print_stripe(score_columns: dict, hit: bool | None) -> None:
+    # Surface the detected band in the live log so the launcher GUI
+    # logger (which streams the bot's stdout line-by-line) shows which
+    # stripe the dart landed in, not just hit/miss.
+    if score_columns["stripe_color"] is not None:
+        print(f"  [band] {score_columns['stripe_color']} (+{score_columns['score_increment']})")
+    elif hit:
+        print("  [band] hit — band unresolved (score OCR)")
 
-    shot_stats: dict = {"makes": 0, "attempts": 0}
-    throws_taken = 0  # increments every throw, independent of score detection
-    best_recent_conf = 0.0  # for visibility into how close the matcher is getting between shots
-    wind_seen = _load_existing_wind_samples()
-    if wind_seen:
-        print(f"Loaded {len(wind_seen)} existing wind samples; will only save new states.")
-    last_pose_time = time.time()
+
+@dataclass
+class Poll:
+    """What one tick of the main loop saw."""
+    bounds: tuple[int, int, int, int]  # window left, top, width, height
+    frame: np.ndarray  # BGRA
+    go_conf: float  # game-over template confidence
+    pose: tuple[int, int] | None  # best release-pose match, however weak
+    conf: float
+    t_ms: int  # since session start
+    arm_centroid_y: int | None
+    arm_pixel_count: int
+    arm_centroid_vy: int | None  # px/s
+
+
+def _save_monitor_throw(
+    sub: Path,
+    poll: Poll,
+    wind_crop: np.ndarray | None,
+    post_frame_bgra: np.ndarray,
+    score_diff: float | None,
+    score_changed_flag: bool | None,
+) -> None:
+    save_frame(sub / "pre_throw.png", poll.frame)
+    save_frame(sub / "post_throw.png", post_frame_bgra)
+    if wind_crop is not None and wind_crop.size > 0:
+        cv2.imwrite(str(sub / "wind.png"), wind_crop)
+    save_meta(
+        sub / "meta.txt",
+        timestamp=datetime.now().isoformat(),
+        release_pose=f"({poll.pose[0]},{poll.pose[1]})",
+        release_conf=f"{poll.conf:.3f}",
+        score_diff=score_diff if score_diff is not None else "n/a",
+        score_changed=score_changed_flag if score_changed_flag is not None else "n/a",
+    )
+    print(f"  [monitor] saved {sub.name}")
+
+
+@dataclass
+class DartsRun:
+    """One session: the state the steps of a tick share, and those steps."""
+    session_started: str
+    throw_db: sqlite3.Connection
+    code_commit: str | None
+    ev_model: RegimeStripeModel | None
+    wind_seen: list  # (name, image) of every known wind state
+
+    makes: int = 0
+    attempts: int = 0
+    streak: int = 0  # consecutive hits
+    red_streak: int = 0  # consecutive bullseyes
+    throws_taken: int = 0  # increments every throw, independent of score detection
+    best_recent_conf: float = 0.0  # for visibility into how close the matcher is getting between shots
+    last_pose_time: float = field(default_factory=time.time)
     last_wind_crop: np.ndarray | None = None
     last_wind_parse: tuple | None = None  # (speed, rounded angle) last announced
     # Temporal diagnostics for the apex-vs-forward-release discriminator
@@ -572,46 +483,19 @@ def _run_inner(
     # consecutive POLL_INTERVAL frames where pose was detected; prev_match_y
     # is the dart y from the immediately preceding matched frame in the
     # current streak. Both reset whenever pose drops below threshold.
-    match_streak_len = 0
+    match_streak_len: int = 0
     prev_match_y: int | None = None
     # Wall-clock anchor for the polls table. Every poll's t_ms is
     # relative to this so we can correlate poll rows with throws rows
     # post-hoc without a perfectly synced clock.
-    session_t0 = time.time()
-    # Frame history for arm-motion centroid computation. We diff the
-    # current frame against one ~REF_MOTION_DT_S old — NOT simply the
-    # previous poll — so the per-diff motion magnitude (and MIN_AREA's
-    # dropout behavior) stays calibrated no matter how fast the poll
-    # loop runs. Each entry is (wall_time, bgr).
-    motion_history: list[tuple[float, np.ndarray]] = []
-    prev_arm_centroid_y: int | None = None  # last VALID centroid, for the vy discriminator
-    prev_arm_centroid_t: float | None = None  # wall time of that centroid
-    last_celebration_click = 0.0  # rate-limits dismiss-clicks during the streak banner
-    overlay_probe_clicks = 0  # unknown-overlay probes since the last real pose match
-    aim_skips = 0  # out-of-band passes skipped since the last fire (#41 dy-band aim)
-    last_regime = regime_for_hits(0)  # throw-count stripe regime (#51); print on change
+    session_t0: float = field(default_factory=time.time)
+    arm: ArmTracker = field(default_factory=ArmTracker)
+    last_celebration_click: float = 0.0  # rate-limits dismiss-clicks during the streak banner
+    overlay_probe_clicks: int = 0  # unknown-overlay probes since the last real pose match
+    aim_skips: int = 0  # out-of-band passes skipped since the last fire (#41 dy-band aim)
+    last_regime: str = regime_for_hits(0)  # throw-count stripe regime (#51); print on change
 
-    while True:
-        check_failsafe()
-        try:
-            left, top, width, height = get_bounds(WINDOW_TITLE)
-        except WindowNotFoundError as e:
-            print(e)
-            time.sleep(1)
-            continue
-
-        frame = grab_region(left, top, width, height)
-        cur_bgr = cv2.cvtColor(frame, cv2.COLOR_BGRA2BGR)
-
-        # Fast template check for the game-over screen first. Returns
-        # (False, 0.0) if the template hasn't been captured yet — falls
-        # through to the no-pose timeout heuristic below.
-        is_over, go_conf = find_game_over(frame)
-        if is_over:
-            print(f"Game over detected (conf={go_conf:.2f}). Final session: "
-                  f"{shot_stats['makes']}/{shot_stats['attempts']} hits.")
-            return
-
+    def announce_wind_change(self, frame: np.ndarray) -> None:
         # Wind-change watch. The game flips the wind panel (plus a "The
         # wind has changed" toast just below it — outside the wind
         # region, so no occlusion) during the PREVIOUS throw's cooldown;
@@ -625,170 +509,135 @@ def _run_inner(
         # parse; comparing the parsed (speed, angle) suppresses repeat
         # announcements from panel animation frames.
         wind_now = crop_wind(frame)
-        if wind_now is not None and wind_now.size:
-            if last_wind_crop is None or wind_now.shape != last_wind_crop.shape:
-                last_wind_crop = wind_now
-            else:
-                wind_diff = float(cv2.absdiff(wind_now, last_wind_crop).astype(np.float32).mean())
-                if wind_diff >= WIND_DEDUP_THRESHOLD:
-                    last_wind_crop = wind_now
-                    w_speed, w_angle, w_x, w_y = parse_wind(wind_now)
-                    parse_key = (w_speed, None if w_angle is None else round(w_angle))
-                    if parse_key != last_wind_parse:
-                        last_wind_parse = parse_key
-                        desc = (f"{w_speed} mph @ {w_angle:+.0f}° -> components ({w_x:+.1f}, {w_y:+.1f})"
-                                if w_speed else "calm")
-                        print(f"  [wind] changed (diff={wind_diff:.1f}): {desc}")
+        if wind_now is None or not wind_now.size:
+            return
+        if self.last_wind_crop is None or wind_now.shape != self.last_wind_crop.shape:
+            self.last_wind_crop = wind_now
+            return
+        diff = wind_diff(wind_now, self.last_wind_crop)
+        if diff < WIND_DEDUP_THRESHOLD:
+            return
+        self.last_wind_crop = wind_now
+        wind = parse_wind(wind_now)
+        speed, angle = wind[:2]
+        parse_key = (speed, None if angle is None else round(angle))
+        if parse_key != self.last_wind_parse:
+            self.last_wind_parse = parse_key
+            desc = describe_wind(*wind) if speed else "calm"
+            print(f"  [wind] changed (diff={diff:.1f}): {desc}")
 
+    def read_poll(self, bounds: tuple[int, int, int, int], frame: np.ndarray, go_conf: float) -> Poll:
         # threshold=0 so we get a position+conf for every poll, including
         # sub-threshold ones — required for the polls table. The fire
         # decision still gates on RELEASE_THRESHOLD below.
         pose, conf = find_release_pose(frame, threshold=0.0)
-        match_x = int(pose[0]) if pose else 0
-        match_y = int(pose[1]) if pose else 0
-        t_ms = int((time.time() - session_t0) * 1000)
         now = time.time()
-        # Reference frame for the motion diff: the history entry whose
-        # age is CLOSEST to REF_MOTION_DT_S (None during the first
-        # ~250ms). Was "newest entry >= REF_MOTION_DT_S old", which at
-        # the ~250ms cadence meant exactly 250ms but at the post-sprint
-        # ~119ms cadence silently widened the window to ~357ms — the
-        # arm-motion dropout rate tripled (1-3% -> 6-9% of polls)
-        # starting exactly at the sprint sessions. Closest-to keeps the
-        # diff spacing that MIN_AREA was calibrated against at any
-        # cadence.
-        ref_bgr = None
-        best_age_err = None
-        for ft, fb in motion_history:
-            age = now - ft
-            if age < 0.6 * REF_MOTION_DT_S:
-                break  # too fresh for a calibrated diff; later entries only fresher
-            err = abs(age - REF_MOTION_DT_S)
-            if best_age_err is None or err < best_age_err:
-                best_age_err = err
-                ref_bgr = fb
-        motion_history.append((now, cur_bgr))
-        while motion_history and now - motion_history[0][0] > 2 * REF_MOTION_DT_S:
-            motion_history.pop(0)
-        arm_centroid_y, arm_pixel_count = compute_arm_centroid(cur_bgr, ref_bgr)
-        # Swing-pass discriminator (#26): arm-centroid vertical velocity
-        # (px/s) vs the last valid centroid. Validated post-hoc
-        # 2026-06-10 against launch-angle ground truth over 23 fires:
-        # vy < 0 at fire → 9/10 hits, vy > 0 → 10/11 misses. (The first
-        # candidate — re-matching the dart template in the previous
-        # frame — returned None on every live fire: the dart ROTATES
-        # between polls at the ~250ms cadence, so the release-angle
-        # template can't match the tilted prev-frame dart.) Dropout
-        # bridging (#42) is inherent in the time denominator: dt is the
-        # real elapsed time since the last valid centroid, capped by
-        # MAX_VY_DT_S inside centroid_vy_px_s.
-        arm_centroid_vy = centroid_vy_px_s(
-            arm_centroid_y,
-            prev_arm_centroid_y,
-            (now - prev_arm_centroid_t) if prev_arm_centroid_t is not None else 0.0,
+        return Poll(
+            bounds, frame, go_conf, pose, conf, int((now - self.session_t0) * 1000),
+            *self.arm.update(now, cv2.cvtColor(frame, cv2.COLOR_BGRA2BGR)),
         )
-        if arm_centroid_y is not None:
-            prev_arm_centroid_y = arm_centroid_y
-            prev_arm_centroid_t = now
 
-        effective_threshold = _effective_release_threshold(
-            time.time() - last_pose_time, best_recent_conf, RELEASE_THRESHOLD,
+    def _log_poll(self, poll: Poll, threw: int) -> None:
+        match_x, match_y = poll.pose or (0, 0)
+        log_poll(
+            self.throw_db, self.session_started, poll.t_ms, poll.conf, match_x, match_y, threw=threw,
+            arm_centroid_y=poll.arm_centroid_y, arm_pixel_count=poll.arm_pixel_count,
         )
-        if conf < effective_threshold:
-            log_poll(
-                throw_db, session_started, t_ms, conf, match_x, match_y, threw=0,
-                arm_centroid_y=arm_centroid_y, arm_pixel_count=arm_pixel_count,
-            )
-            best_recent_conf = max(best_recent_conf, conf)
-            # Streak ends whenever pose drops below threshold — reset both
-            # diagnostic state vars so the next match starts a fresh streak.
-            match_streak_len = 0
-            prev_match_y = None
-            # Streak celebration check: the banner replaces the throwing
-            # pose, so a long no-pose stretch may be a celebration, not
-            # game over. Keep the timeout from bailing while it's up and
-            # click periodically to continue.
-            elapsed_no_pose = time.time() - last_pose_time
-            if elapsed_no_pose > CELEBRATION_CHECK_AFTER_S:
-                celebrating, celeb_conf = find_celebration(frame)
-                if celebrating:
-                    last_pose_time = time.time()
-                    if time.time() - last_celebration_click > CELEBRATION_CLICK_EVERY_S:
-                        print(f"  [celebration] streak banner up (conf={celeb_conf:.2f}) — clicking to continue")
-                        click(left + width // 2, top + height // 2)
-                        last_celebration_click = time.time()
-                elif (
-                    elapsed_no_pose > UNKNOWN_OVERLAY_PROBE_AFTER_S
-                    and go_conf < OVERLAY_PROBE_GO_CONF_MAX
-                    and overlay_probe_clicks < MAX_OVERLAY_PROBE_CLICKS
-                    and time.time() - last_celebration_click > CELEBRATION_CLICK_EVERY_S
-                    and (arm_pixel_count is None or arm_pixel_count < OVERLAY_PROBE_MAX_ARM_MOTION)
-                ):
-                    # Unknown overlay: not the celebration, clearly not the
-                    # game-over screen, and the pose is long gone. Save
-                    # evidence, then probe-click — Idleon popups dismiss
-                    # on click. The pose reappearing resets the budget.
-                    if overlay_probe_clicks == 0:
-                        DIAGNOSTICS_DIR.mkdir(parents=True, exist_ok=True)
-                        diag = DIAGNOSTICS_DIR / f"nopose_{datetime.now():%Y%m%d_%H%M%S}.png"
-                        save_frame(diag, frame)
-                        print(f"  [overlay] saved diagnostic frame to {diag}")
-                    overlay_probe_clicks += 1
-                    print(f"  [overlay] unknown screen state (no pose {elapsed_no_pose:.0f}s, "
-                          f"go_conf={go_conf:.2f}) — probe click {overlay_probe_clicks}/{MAX_OVERLAY_PROBE_CLICKS}")
-                    click(left + width // 2, top + height // 2)
-                    last_celebration_click = time.time()
-            # Game-over signal: the entire dartboard scene is replaced when
-            # the trial ends, so the player avatar disappears and the release
-            # template can't match. If we haven't seen the player in a while,
-            # bail.
-            if time.time() - last_pose_time > GAME_OVER_NO_POSE_SEC:
-                throw_db.commit()  # flush any unflushed polls before exit
-                DIAGNOSTICS_DIR.mkdir(parents=True, exist_ok=True)
-                diag = DIAGNOSTICS_DIR / f"bail_{datetime.now():%Y%m%d_%H%M%S}.png"
-                save_frame(diag, frame)
-                print(f"No release pose detected for {GAME_OVER_NO_POSE_SEC:.0f}s — "
-                      f"assuming game over (bail frame: {diag}). Final session: "
-                      f"{shot_stats['makes']}/{shot_stats['attempts']} makes.")
-                return
-            time.sleep(POLL_INTERVAL)
-            continue
 
+    def _log_pose(self, poll: Poll, threw: int) -> None:
+        """Log a poll that matched the release pose, fired on or not. Either
+        way the player is on screen, so the no-pose timers start over."""
+        self._log_poll(poll, threw)
+        self.last_pose_time = time.time()
+        self.overlay_probe_clicks = 0
+
+    def handle_no_pose(self, poll: Poll) -> bool:
+        """No release match this poll: click away whatever may be covering
+        the scene. True when the pose has been gone long enough to call
+        the game over."""
+        self._log_poll(poll, threw=0)
+        self.best_recent_conf = max(self.best_recent_conf, poll.conf)
+        # Streak ends whenever pose drops below threshold — reset both
+        # diagnostic state vars so the next match starts a fresh streak.
+        self.match_streak_len = 0
+        self.prev_match_y = None
+        elapsed_no_pose = time.time() - self.last_pose_time
+        if elapsed_no_pose > CELEBRATION_CHECK_AFTER_S:
+            self._dismiss_overlay(poll, elapsed_no_pose)
+        # Game-over signal: the entire dartboard scene is replaced when
+        # the trial ends, so the player avatar disappears and the release
+        # template can't match. If we haven't seen the player in a while,
+        # bail.
+        if time.time() - self.last_pose_time <= GAME_OVER_NO_POSE_SEC:
+            return False
+        self.throw_db.commit()  # flush any unflushed polls before exit
+        diag = _save_diagnostic("bail", poll.frame)
+        print(f"No release pose detected for {GAME_OVER_NO_POSE_SEC:.0f}s — "
+              f"assuming game over (bail frame: {diag}). Final session: "
+              f"{self.makes}/{self.attempts} makes.")
+        return True
+
+    def _dismiss_overlay(self, poll: Poll, elapsed_no_pose: float) -> None:
+        # Streak celebration check: the banner replaces the throwing
+        # pose, so a long no-pose stretch may be a celebration, not
+        # game over. Keep the timeout from bailing while it's up and
+        # click periodically to continue.
+        celebrating, celeb_conf = find_celebration(poll.frame)
+        click_due = time.time() - self.last_celebration_click > CELEBRATION_CLICK_EVERY_S
+        if celebrating:
+            self.last_pose_time = time.time()
+            if click_due:
+                print(f"  [celebration] streak banner up (conf={celeb_conf:.2f}) — clicking to continue")
+                _click_center(poll.bounds)
+                self.last_celebration_click = time.time()
+        elif (
+            elapsed_no_pose > UNKNOWN_OVERLAY_PROBE_AFTER_S
+            and poll.go_conf < OVERLAY_PROBE_GO_CONF_MAX
+            and self.overlay_probe_clicks < MAX_OVERLAY_PROBE_CLICKS
+            and click_due
+            and poll.arm_pixel_count < OVERLAY_PROBE_MAX_ARM_MOTION
+        ):
+            # Unknown overlay: not the celebration, clearly not the
+            # game-over screen, and the pose is long gone. Save
+            # evidence, then probe-click — Idleon popups dismiss
+            # on click. The pose reappearing resets the budget.
+            if self.overlay_probe_clicks == 0:
+                diag = _save_diagnostic("nopose", poll.frame)
+                print(f"  [overlay] saved diagnostic frame to {diag}")
+            self.overlay_probe_clicks += 1
+            print(f"  [overlay] unknown screen state (no pose {elapsed_no_pose:.0f}s, "
+                  f"go_conf={poll.go_conf:.2f}) — probe click {self.overlay_probe_clicks}/{MAX_OVERLAY_PROBE_CLICKS}")
+            _click_center(poll.bounds)
+            self.last_celebration_click = time.time()
+
+    def skip_wrong_moment(self, poll: Poll) -> bool:
+        """Skip (and log) a match that isn't the release pass."""
         # Motion-mask noise gate (logs 2026-06-17). A physically impossible
         # centroid velocity (|vy| > VY_NOISE_MAX_PX_S) is the mask latching a
         # non-arm object, not a release pass — skip it like an up-swing
         # rather than fire on garbage (a -1303 px/s spike once broke a
         # 31-streak). Doesn't consume the aim-skip budget: a noise frame
         # isn't a considered pass, so it shouldn't push toward fallback.
-        if _is_noise_vy(arm_centroid_vy):
-            log_poll(
-                throw_db, session_started, t_ms, conf, match_x, match_y, threw=0,
-                arm_centroid_y=arm_centroid_y, arm_pixel_count=arm_pixel_count,
-            )
-            last_pose_time = time.time()  # keep the game-over heuristic happy
-            overlay_probe_clicks = 0
-            print(f"  [skip] noise-gate: centroid_vy={arm_centroid_vy:+d} px/s "
+        if _is_noise_vy(poll.arm_centroid_vy):
+            self._log_pose(poll, threw=0)
+            print(f"  [skip] noise-gate: centroid_vy={poll.arm_centroid_vy:+d} px/s "
                   f"|vy|>{VY_NOISE_MAX_PX_S} — motion-mask spike, waiting for a clean pass")
-            time.sleep(POLL_INTERVAL)
-            continue
-
+            return True
         # Swing-pass skip-gate (#26). Bot's about to fire but centroid-vy
         # says this match is the up-swing pass — a guaranteed +20° launch
         # into the bottom of the screen. Logs the candidate as threw=0 so
         # the polls table reflects the skip, then waits for the release
         # pass (~250ms later).
-        if _is_upswing_fire(arm_centroid_vy):
-            log_poll(
-                throw_db, session_started, t_ms, conf, match_x, match_y, threw=0,
-                arm_centroid_y=arm_centroid_y, arm_pixel_count=arm_pixel_count,
-            )
-            last_pose_time = time.time()  # don't fire, but keep game-over heuristic happy
-            overlay_probe_clicks = 0
-            print(f"  [skip] vy-gate: centroid_vy={arm_centroid_vy:+d} px/s > "
+        if _is_upswing_fire(poll.arm_centroid_vy):
+            self._log_pose(poll, threw=0)
+            print(f"  [skip] vy-gate: centroid_vy={poll.arm_centroid_vy:+d} px/s > "
                   f"{VY_GATE_MAX} — up-swing pass, waiting for release")
-            time.sleep(POLL_INTERVAL)
-            continue
+            return True
+        return False
 
+    def choose_aim(self, poll: Poll) -> str | None:
+        """The aim_mode to fire this release pass with, or None (skipped
+        and logged) to wait for a better one."""
         # vy-band aim (#41): valid release pass, but is it the arc we
         # want? Band fires hit mid-board red/bullseye; out-of-band passes
         # get skipped within a budget; ε-exploration keeps sampling the
@@ -797,298 +646,318 @@ def _run_inner(
         # current frame (a ~ms template-OCR on a small crop — acceptable
         # pre-click latency) and scan the model for the near-argmax vys.
         # Unparseable wind or no model falls back to the static band.
-        explore_throw = (throws_taken + 1) % EXPLORE_EVERY_N == 0
+        explore_throw = (self.throws_taken + 1) % EXPLORE_EVERY_N == 0
+        model_aim, calm_ab_arm = self._model_aim(poll, explore_throw)
+        fire, aim_mode = _aim_fire_decision(
+            poll.arm_centroid_vy, self.aim_skips, explore_throw,
+            model_aim[0] if model_aim else None, calm_ab_arm,
+        )
+        if not fire:
+            self._log_pose(poll, threw=0)
+            self.aim_skips += 1
+            vy_desc = f"{poll.arm_centroid_vy:+d}" if poll.arm_centroid_vy is not None else "?"
+            print(f"  [aim] vy={vy_desc} px/s outside {_describe_band(model_aim, calm_ab_arm)} — "
+                  f"waiting for a better pass (skip {self.aim_skips}/{MAX_AIM_SKIPS})")
+        return aim_mode
+
+    def _model_aim(self, poll: Poll, explore_throw: bool) -> tuple[tuple | None, str | None]:
+        """(model_vy_band's result, calm-air A/B arm) for this pass; both
+        None when the static band applies."""
+        if self.ev_model is None:
+            return None, None
         # Throw-count stripe gate (#51): select the EV surface whose dead-
-        # stripe set matches the hits made so far. shot_stats["makes"] is
-        # the cumulative scoring-hit count (same score-change signal as the
-        # logged `hit` column), so at fire time it's the hits from prior
-        # throws — exactly the count the gray@10 / tan@25 thresholds key
-        # on. The gray/tan-dead surfaces re-score those stripes to 0, so
-        # the band scan below walks off the now-doomed vys toward green/red.
-        hits_made = shot_stats["makes"]
-        active_model = ev_model.for_hits(hits_made) if ev_model is not None else None
+        # stripe set matches the hits made so far. `makes` is the cumulative
+        # scoring-hit count (same score-change signal as the logged `hit`
+        # column), so at fire time it's the hits from prior throws — exactly
+        # the count the gray@10 / tan@25 thresholds key on. The gray/tan-dead
+        # surfaces re-score those stripes to 0, so the band scan below walks
+        # off the now-doomed vys toward green/red.
+        active_model = self.ev_model.for_hits(self.makes)
         # Announce regime transitions only when a model is live — without
         # one the gate has no effect (the static band already targets the
         # mid-board) and the message would mislead.
-        if ev_model is not None:
-            regime = regime_for_hits(hits_made)
-            if regime != last_regime:
-                print(f"  [gate] {hits_made} hits made — stripe regime now "
-                      f"'{regime}' (model re-targets green/red)")
-                last_regime = regime
-        model_band: tuple[int, int] | None = None
-        model_best_vy: int | None = None
-        model_best_ev: float | None = None
-        calm_ab_arm: str | None = None
+        regime = regime_for_hits(self.makes)
+        if regime != self.last_regime:
+            print(f"  [gate] {self.makes} hits made — stripe regime now "
+                  f"'{regime}' (model re-targets green/red)")
+            self.last_regime = regime
+        pose_y = float(poll.pose[1])
         if (
-            active_model is not None
-            and arm_centroid_vy is not None
-            and not explore_throw
+            poll.arm_centroid_vy is None
+            or explore_throw
             # Outside the training data's pose_y support the band is GP
             # mean-reversion junk — seen live when the (146, 38) phantom
             # match slipped past the adapted conf gate. Static band
             # handles those passes.
-            and active_model.supports_pose(float(pose[1]))
+            or not active_model.supports_pose(pose_y)
         ):
-            ws_now, _, wx_now, wy_now = parse_wind(crop_wind(frame))
-            if wx_now is not None:
-                model_band, model_best_vy, model_best_ev = model_vy_band(
-                    active_model, wx_now, wy_now, float(pose[1]),
-                )
-                # Calm-air A/B (#48): in dead calm the static band beats
-                # the model on stripe value (n=16: 4.5 vs 2.52 pts) but
-                # the sample is too thin to flip the validated default.
-                # Alternate band vs model by throw parity so band-in-calm
-                # accumulates under the same conditions as model-in-calm,
-                # tagged band_ab/model_ab for a powered comparison later.
-                # Only the calm regime is touched; the wind-conditioned
-                # model path (validated #41) is unchanged.
-                calm_ab_arm = _calm_ab_arm(
-                    throws_taken + 1, ws_now, model_band, explore_throw,
-                )
-        fire, aim_mode = _aim_fire_decision(
-            arm_centroid_vy, aim_skips, explore_throw, model_band, calm_ab_arm,
+            return None, None
+        wind_speed, _, wind_x, wind_y = parse_wind(crop_wind(poll.frame))
+        if wind_x is None:
+            return None, None
+        model_aim = model_vy_band(active_model, wind_x, wind_y, pose_y)
+        # Calm-air A/B (#48): in dead calm the static band beats
+        # the model on stripe value (n=16: 4.5 vs 2.52 pts) but
+        # the sample is too thin to flip the validated default.
+        # Alternate band vs model by throw parity so band-in-calm
+        # accumulates under the same conditions as model-in-calm,
+        # tagged band_ab/model_ab for a powered comparison later.
+        # Only the calm regime is touched; the wind-conditioned
+        # model path (validated #41) is unchanged.
+        return model_aim, _calm_ab_arm(
+            self.throws_taken + 1, wind_speed, model_aim[0], explore_throw,
         )
-        if not fire:
-            log_poll(
-                throw_db, session_started, t_ms, conf, match_x, match_y, threw=0,
-                arm_centroid_y=arm_centroid_y, arm_pixel_count=arm_pixel_count,
-            )
-            last_pose_time = time.time()
-            overlay_probe_clicks = 0
-            aim_skips += 1
-            if calm_ab_arm == "band":
-                band_desc = f"band_ab [{VY_AIM_LO},{VY_AIM_HI}] px/s"
-            elif model_band is not None:
-                tag = "model_ab" if calm_ab_arm == "model" else "model"
-                band_desc = (
-                    f"{tag} band [{model_band[0]},{model_band[1]}] px/s "
-                    f"(best vy={model_best_vy}, ev={model_best_ev:.2f})"
-                )
-            else:
-                band_desc = f"band [{VY_AIM_LO},{VY_AIM_HI}] px/s"
-            vy_desc = f"{arm_centroid_vy:+d}" if arm_centroid_vy is not None else "?"
-            print(f"  [aim] vy={vy_desc} px/s outside {band_desc} — "
-                  f"waiting for a better pass (skip {aim_skips}/{MAX_AIM_SKIPS})")
-            time.sleep(POLL_INTERVAL)
-            continue
-        aim_skips = 0
 
-        log_poll(
-            throw_db, session_started, t_ms, conf, match_x, match_y, threw=1,
-            arm_centroid_y=arm_centroid_y, arm_pixel_count=arm_pixel_count,
-        )
-        last_pose_time = time.time()
-        overlay_probe_clicks = 0
-        px, py = pose
-        match_streak_len += 1
-        prev_match_y_for_log = prev_match_y  # capture for log_throw below
-        prev_match_y = int(py)
+    def fire(self, poll: Poll, aim_mode: str, effective_threshold: float) -> dict:
+        """Click. Returns the fire-time columns of the throw's DB row."""
+        self.aim_skips = 0
+        self._log_pose(poll, threw=1)
+        px, py = poll.pose
+        self.match_streak_len += 1
+        prev_match_y, self.prev_match_y = self.prev_match_y, int(py)
         # Lead-up gate (commit da45a41) reverted 2026-05-24: it
         # consistently fired the up-swing/apex matches (all 7 throws at
         # +20-23° launch angle), exactly the wrong half. The hypothesis
         # was built on N=2 captured streaks at one player position; the
         # live bot at a different spawn showed the OPPOSITE pattern.
         # Insufficient data to commit to a directional rule.
-        cvy_tag = (f", centroid_vy={arm_centroid_vy:+d} px/s [{aim_mode}]"
-                   if arm_centroid_vy is not None else f", centroid_vy=? [{aim_mode}]")
-        print(f"Release pose at ({px},{py}), conf={conf:.2f}{cvy_tag} "
-              f"(recent best while waiting={best_recent_conf:.2f}, streak={match_streak_len}"
+        vy_desc = f"{poll.arm_centroid_vy:+d} px/s" if poll.arm_centroid_vy is not None else "?"
+        print(f"Release pose at ({px},{py}), conf={poll.conf:.2f}, centroid_vy={vy_desc} [{aim_mode}] "
+              f"(recent best while waiting={self.best_recent_conf:.2f}, streak={self.match_streak_len}"
               + (f", adapted thr={effective_threshold:.2f}" if effective_threshold < RELEASE_THRESHOLD else "")
               + ") — throwing")
         # Fire immediately. Bookkeeping (score capture, wind crop +
         # diff + sample save) runs after the click — every ms between
         # pose detection and click landing drifts the arm a few degrees
         # off the captured release angle. Same principle as hoops; see
-        # CLAUDE.md "Click timing".
+        # AGENTS.md "Click timing".
         fired_at = datetime.now().isoformat(timespec="seconds")
-        click(left + width // 2, top + height // 2)
+        _click_center(poll.bounds)
+        return {
+            "fired_at": fired_at,
+            "release_pose_x": int(px),
+            "release_pose_y": int(py),
+            "release_conf": float(poll.conf),
+            "arm_centroid_vy_at_fire": poll.arm_centroid_vy,
+            "aim_mode": aim_mode,
+            "match_streak_len_before_fire": self.match_streak_len,
+            "prev_match_y": prev_match_y,
+        }
+
+    def record_throw(self, poll: Poll, fire_columns: dict) -> None:
+        """Everything after the click: watch the dart land, read the
+        outcome, log the throw."""
+        width, height = poll.bounds[2:]
         # Snapshot wind state from the pre-click frame (still valid —
         # `frame` is the BGRA buffer captured before the pose match).
-        wind_crop = crop_wind(frame)
+        wind_crop = crop_wind(poll.frame)
         # Capture the score region post-click: the in-game score only
         # updates after the dart lands, so the region still shows the
         # pre-throw value here.
-        score_before = _capture_score(left, top, width, height)
-        # (Wind-change announcements happen in the per-poll watch at the
-        # top of the loop, the poll the panel flips — not here. This
-        # block only attributes the fire-frame wind to the throw row.)
-        n_wind_before = len(wind_seen)
-        wind_sample_name = _match_or_save_wind_sample(wind_crop, wind_seen)
-        wind_speed, wind_angle, wind_x, wind_y = parse_wind(wind_crop)
-        if wind_speed:
-            print(f"  [wind] {wind_speed} mph @ {wind_angle:+.0f}° -> components ({wind_x:+.1f}, {wind_y:+.1f})")
-        if len(wind_seen) > n_wind_before:
-            print(f"  [wind] new wind state saved (total samples: {len(wind_seen)})")
+        score_before = capture_region_gray(_HERE, "score", *poll.bounds)
+        wind_columns = self._attribute_wind(wind_crop)
         # Per-throw monitor folder is allocated up-front so flight frames
         # have a destination. throws_taken hasn't been incremented yet —
         # do it now so the folder index matches the meta written below.
-        throws_taken += 1
+        self.throws_taken += 1
         flight_dir: Path | None = None
         if MONITOR_MODE:
-            flight_dir = make_shot_dir(MONITOR_DIR, throws_taken, prefix="throw")
-        # Sample flight frames during the cooldown instead of just sleeping.
-        # Frames go to the throw folder so a later trajectory module can
-        # extract dart-landing-x without a second live session.
-        # Also accumulate score-region crops from those same frames for
-        # multi-pass OCR after the cooldown — costs nothing extra in
-        # capture latency since we've already grabbed the full frame.
-        score_region_meta = get_region(_HERE, "score", width, height)
-        score_crops_during_flight: list = []
-        if MONITOR_FLIGHT and flight_dir is not None:
-            flight_deadline = time.time() + POST_THROW_COOLDOWN + POST_LAND_DELAY
-            flight_idx = 0
-            while time.time() < flight_deadline:
-                check_failsafe()
-                flight_idx += 1
-                f = grab_region(left, top, width, height)
-                bgr = cv2.cvtColor(f, cv2.COLOR_BGRA2BGR)
-                cv2.imwrite(str(flight_dir / f"flight_{flight_idx:03d}.png"), bgr)
-                if score_region_meta is not None:
-                    score_crops_during_flight.append(score_region(
-                        f,
-                        score_region_meta["left"], score_region_meta["top"],
-                        score_region_meta["width"], score_region_meta["height"],
-                    ))
-                time.sleep(FLIGHT_POLL)
-        else:
-            time.sleep(POST_THROW_COOLDOWN)
-            time.sleep(POST_LAND_DELAY)
-        post_frame = grab_region(left, top, width, height)
+            flight_dir = make_shot_dir(MONITOR_DIR, self.throws_taken, prefix="throw")
+        region = get_region(_HERE, "score", width, height)
+        flight_crops = _watch_flight(poll.bounds, flight_dir, region)
+        post_frame = grab_region(*poll.bounds)
         # Read the post-throw score from THIS frame (the one saved as
         # post_throw.png) rather than a fresh grab. A separate grab can
         # catch the score one render-frame before the leading digit lands,
         # dropping it (13 -> 3) and faking a negative increment — the #40
         # "busts" were all this artifact, while the saved post_throw.png
         # always read correctly (verified across 545 throws).
-        score_after = (
-            score_region(
-                post_frame,
-                score_region_meta["left"], score_region_meta["top"],
-                score_region_meta["width"], score_region_meta["height"],
-            )
-            if score_region_meta is not None else None
-        )
+        score_after = _crop_score(post_frame, region)
         # Compute the diff once so we can log AND save it to meta.
         diff_val = None
         diff_changed = None
         if score_before is not None and score_after is not None:
             diff_changed, diff_val = score_changed(score_before, score_after, threshold=SCORE_CHANGE_THRESHOLD)
-        _log_shot_result(shot_stats, score_before, score_after)
-        # OCR the score crops — gives us the actual increment (+1/+2/+3/+5)
-        # rather than just hit/miss. None when tesseract isn't installed
-        # or the digit read fails.
-        score_before_int = read_score(score_before) if score_before is not None else None
-        # Multi-pass: combine the last N flight crops (score should be
-        # post-update by then) with the final score_after. _pick_best_*
-        # filters readings to those producing an increment in {1,2,3,5}
-        # and votes — directly addresses tesseract misreading +5 bullseyes
-        # as 195/-4/null. Falls back to the last reading if no candidate
-        # passes the sanity check, preserving the pre-multi-pass behavior.
-        post_score_candidates = list(score_crops_during_flight[-5:]) + [score_after]
-        post_readings = [
-            read_score(crop) if crop is not None else None
-            for crop in post_score_candidates
-        ]
-        score_after_int, score_increment = _pick_best_score_after(
-            score_before_int, post_readings
+            self._count_result(diff_changed, diff_val)
+        score_columns = read_throw_score(score_before, flight_crops, score_after)
+        trajectory = _analyse_flight(flight_dir)
+        self._update_red_chain(score_columns["bullseye"])
+        _print_stripe(score_columns, diff_changed)
+        log_throw(
+            self.throw_db,
+            session_started=self.session_started,
+            throw_idx=self.throws_taken,
+            **fire_columns,
+            **wind_columns,
+            **trajectory,
+            **score_columns,
+            hit=int(diff_changed) if diff_changed is not None else None,
+            streak=self.streak,
+            red_streak=self.red_streak,
+            throw_dir=str(flight_dir) if flight_dir is not None else None,
+            window_w=int(width),
+            window_h=int(height),
+            code_commit=self.code_commit,
+            source="bot",
         )
-        # Trajectory analysis on the captured flight frames — angle,
-        # apex, landing. Empty dict if no flight frames captured this
-        # throw or the dart wasn't detected in any frame.
-        trajectory: dict = {
-            "launch_angle_deg": None,
-            "apex_y": None,
-            "landing_x": None,
-            "frames_seen": 0,
+        if flight_dir is not None:
+            _save_monitor_throw(flight_dir, poll, wind_crop, post_frame, diff_val, diff_changed)
+        self.best_recent_conf = 0.0
+        # Reset streak state after the cooldown — the next match is the
+        # start of a fresh swing cycle, not a continuation of this one.
+        self.match_streak_len = 0
+        self.prev_match_y = None
+
+    def _attribute_wind(self, wind_crop: np.ndarray | None) -> dict:
+        """The wind columns of a throw's DB row, from its fire frame."""
+        # (Wind-change announcements happen in the per-poll watch at the
+        # top of the loop, the poll the panel flips — not here. This
+        # block only attributes the fire-frame wind to the throw row.)
+        n_wind_before = len(self.wind_seen)
+        sample_name = match_or_save_wind_sample(wind_crop, self.wind_seen, WIND_DEDUP_THRESHOLD)
+        wind = parse_wind(wind_crop)
+        speed, angle, wind_x, wind_y = wind
+        if speed:
+            print(f"  [wind] {describe_wind(*wind)}")
+        if len(self.wind_seen) > n_wind_before:
+            print(f"  [wind] new wind state saved (total samples: {len(self.wind_seen)})")
+        return {
+            "wind_sample": sample_name,
+            "wind_speed": speed,
+            "wind_angle_deg": angle,
+            "wind_x": wind_x,
+            "wind_y": wind_y,
         }
-        if MONITOR_FLIGHT and flight_dir is not None:
-            try:
-                trajectory = analyse_throw_dir(flight_dir)
-            except Exception as e:
-                print(f"  [trajectory] analysis failed (non-fatal): {e}")
-        # bullseye = score_increment of exactly 5 (per Throwy Darts'
-        # +1/+2/+3/+5 stripe scoring). Used by future Nine-Dart-Finish
-        # streak tightening.
-        bullseye = (
-            1 if score_increment == 5 else (0 if score_increment is not None else None)
-        )
-        stripe_color = STRIPE_COLOR_BY_INCREMENT.get(score_increment) if score_increment else None
+
+    def _count_result(self, changed: bool, diff: float) -> None:
+        """Count a throw as hit or miss by whether the score digits changed."""
+        self.attempts += 1
+        if changed:
+            self.makes += 1
+            self.streak += 1
+            suffix = f" | streak {self.streak}" if self.streak >= 2 else ""
+            print(f"  [score] HIT (diff={diff:.1f}) | session {self.makes}/{self.attempts}{suffix}")
+            if STEAM_SCREENSHOT_ON_NINE_DART and self.streak == NINE_DART_STREAK:
+                print(f"  [nine-dart] {NINE_DART_STREAK}-hit streak reached — pressing F12 for Steam screenshot")
+                press_key("f12")
+                # Don't reset — Steam dedupes its own screenshot key, but we
+                # also don't want to spam if the streak continues past 9.
+                # Reset the counter so the next screenshot only fires after
+                # another full streak.
+                self.streak = 0
+        else:
+            if self.streak > 0:
+                print(f"  [streak] reset (was {self.streak})")
+            self.streak = 0
+            print(f"  [score] miss (diff={diff:.1f}) | session {self.makes}/{self.attempts}")
+
+    def _update_red_chain(self, bullseye: int | None) -> None:
         # Consecutive-red chain (#56): Throwy Darts grants +1 life for
         # RED_CHAIN_FOR_LIFE bullseyes in a row. Track it distinctly from
         # the any-hit streak so a future life-banking aim policy (and the
         # analysis in docs/darts_lives_analysis.md) can key on it. Updated
         # here, where the bullseye flag exists, rather than in
-        # _log_shot_result (which runs before score_increment is known).
+        # _count_result (which runs before score_increment is known).
         # Instrumentation only — no aim change.
-        shot_stats["red_streak"] = _next_red_streak(
-            shot_stats.get("red_streak", 0), bullseye
-        )
-        if shot_stats["red_streak"] and shot_stats["red_streak"] % RED_CHAIN_FOR_LIFE == 0:
-            print(f"  [red-chain] {shot_stats['red_streak']} consecutive bullseyes "
+        self.red_streak = _next_red_streak(self.red_streak, bullseye)
+        if self.red_streak and self.red_streak % RED_CHAIN_FOR_LIFE == 0:
+            print(f"  [red-chain] {self.red_streak} consecutive bullseyes "
                   f"— +1 life granted (Throwy Darts: {RED_CHAIN_FOR_LIFE} reds in a row)")
-        # Surface the detected band in the live log so the launcher GUI
-        # logger (which streams the bot's stdout line-by-line) shows which
-        # stripe the dart landed in, not just hit/miss.
-        if stripe_color is not None:
-            print(f"  [band] {stripe_color} (+{score_increment})")
-        elif diff_changed:
-            print("  [band] hit — band unresolved (score OCR)")
-        log_throw(
-            throw_db,
-            session_started=session_started,
-            throw_idx=throws_taken,
-            fired_at=fired_at,
-            release_pose_x=int(px),
-            release_pose_y=int(py),
-            release_conf=float(conf),
-            arm_centroid_vy_at_fire=arm_centroid_vy,
-            aim_mode=aim_mode,
-            wind_sample=wind_sample_name,
-            wind_speed=wind_speed,
-            wind_angle_deg=wind_angle,
-            wind_x=wind_x,
-            wind_y=wind_y,
-            launch_angle_deg=trajectory["launch_angle_deg"],
-            apex_y=trajectory["apex_y"],
-            landing_x=trajectory["landing_x"],
-            frames_seen=trajectory["frames_seen"],
-            score_before_int=score_before_int,
-            score_after_int=score_after_int,
-            score_increment=score_increment,
-            hit=int(bool(diff_changed)) if diff_changed is not None else None,
-            bullseye=bullseye,
-            streak=shot_stats.get("streak", 0),
-            red_streak=shot_stats.get("red_streak", 0),
-            throw_dir=str(flight_dir) if flight_dir is not None else None,
-            window_w=int(width),
-            window_h=int(height),
-            code_commit=code_commit,
-            source="bot",
-            match_streak_len_before_fire=int(match_streak_len),
-            prev_match_y=prev_match_y_for_log,
-            stripe_color=stripe_color,
-        )
-        if MONITOR_MODE:
-            sub = _save_monitor_throw(
-                throw_idx=throws_taken,
-                pre_frame_bgra=frame,
-                pose=(px, py),
-                conf=conf,
-                wind_crop=wind_crop,
-                post_frame_bgra=post_frame,
-                score_before=score_before,
-                score_after=score_after,
-                score_diff=diff_val,
-                score_changed_flag=diff_changed,
-                sub=flight_dir,
+
+
+def run():
+    with session_log(LOGS_DIR) as log_path:
+        print(f"Session log: {log_path}")
+        session_started = datetime.now().isoformat(timespec="seconds")
+        code_commit = current_code_commit(REPO_ROOT)
+        if code_commit:
+            print(f"Code commit: {code_commit}")
+        throw_db = open_db(THROW_DB_PATH)
+        ev_model = _fit_ev_model(throw_db)
+        try:
+            _run_inner(session_started, throw_db, code_commit, ev_model)
+        finally:
+            throw_db.close()
+            # The DB is tracked so other machines get session data via
+            # `git pull`. Safe to commit here: the connection is closed.
+            commit_file_if_changed(
+                REPO_ROOT,
+                "minigames/darts/assets/darts.db",
+                "chore(darts): refresh darts.db (auto)",
             )
-            print(f"  [monitor] saved {sub.name}")
-        best_recent_conf = 0.0
-        # Reset streak state after the cooldown — the next match is the
-        # start of a fresh swing cycle, not a continuation of this one.
-        match_streak_len = 0
-        prev_match_y = None
+
+
+def _fit_ev_model(throw_db: sqlite3.Connection) -> RegimeStripeModel | None:
+    # E[stripe] GP (#41 step 3): wind-conditioned dy band. Fitted
+    # once per session — the training set only grows between
+    # sessions, and a startup fit keeps the poll loop allocation-free.
+    ev_rows = fetch_stripe_rows(throw_db)
+    ev_model = fit_regime_models(ev_rows)
+    if ev_model is None:
+        print(f"stripe EV model: data floor not met ({len(ev_rows)} rows "
+              f"< {STRIPE_MIN_SAMPLES}) — static vy band [{VY_AIM_LO},{VY_AIM_HI}] px/s")
+        return None
+    print(f"stripe EV model: fitted on {len(ev_rows)} throws — "
+          f"wind-conditioned dy band live (#41 step 3)")
+    print(f"  throw-count gate (#51): gray (+1) -> 0 after hit "
+          f"{GRAY_DEAD_AFTER_HITS}, tan (+2) -> 0 after hit "
+          f"{TAN_DEAD_AFTER_HITS} — model re-targets green/red late-game")
+    print(f"  calm-air A/B (#48): wind < {CALM_WIND_MAX} mph alternates "
+          f"static band (band_ab) vs model (model_ab) by throw parity")
+    n_band_ab, n_model_ab = calm_ab_counts(throw_db, CALM_WIND_MAX)
+    print(f"    progress: {n_band_ab} band_ab / {n_model_ab} model_ab "
+          f"calm throws logged so far (~50 band_ab needed to compare)")
+    return ev_model
+
+
+def _run_inner(
+    session_started: str,
+    throw_db: sqlite3.Connection,
+    code_commit: str | None,
+    ev_model: RegimeStripeModel | None,
+):
+    print(f"Darts bot starting — tracking window {WINDOW_TITLE!r}. Move mouse to a corner to abort.")
+    time.sleep(2)
+    wind_seen = load_wind_samples()
+    if wind_seen:
+        print(f"Loaded {len(wind_seen)} existing wind samples; will only save new states.")
+    bot = DartsRun(session_started, throw_db, code_commit, ev_model, wind_seen)
+
+    while True:
+        check_failsafe()
+        try:
+            bounds = get_bounds(WINDOW_TITLE)
+        except WindowNotFoundError as e:
+            print(e)
+            time.sleep(1)
+            continue
+
+        frame = grab_region(*bounds)
+
+        # Fast template check for the game-over screen first. Returns
+        # (False, 0.0) if the template hasn't been captured yet — falls
+        # through to the no-pose timeout heuristic below.
+        is_over, go_conf = find_game_over(frame)
+        if is_over:
+            print(f"Game over detected (conf={go_conf:.2f}). Final session: "
+                  f"{bot.makes}/{bot.attempts} hits.")
+            return
+
+        bot.announce_wind_change(frame)
+        poll = bot.read_poll(bounds, frame, go_conf)
+        effective_threshold = _effective_release_threshold(
+            time.time() - bot.last_pose_time, bot.best_recent_conf, RELEASE_THRESHOLD,
+        )
+        if poll.conf < effective_threshold:
+            if bot.handle_no_pose(poll):
+                return
+        elif not bot.skip_wrong_moment(poll):
+            aim_mode = bot.choose_aim(poll)
+            if aim_mode is not None:
+                fire_columns = bot.fire(poll, aim_mode, effective_threshold)
+                bot.record_throw(poll, fire_columns)
+                continue
+        time.sleep(POLL_INTERVAL)
 
 
 if __name__ == "__main__":

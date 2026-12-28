@@ -22,6 +22,7 @@ Parsing (#41 step 2):
 """
 import math
 import sys
+from datetime import datetime
 from pathlib import Path
 
 import cv2
@@ -29,9 +30,12 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 
+from common.regions import get_region
 from common.score_template_ocr import extract_digit_components, load_templates, match_digit
 
-_TEMPLATES_DIR = Path(__file__).parent / "assets" / "digit_templates"
+_HERE = Path(__file__).parent
+WIND_SAMPLES_DIR = _HERE / "assets" / "wind_samples"
+_TEMPLATES_DIR = _HERE / "assets" / "digit_templates"
 _templates = None
 
 # HSV bounds for the arrow / speed text. The game colors the wind UI by
@@ -106,3 +110,68 @@ def parse_wind(panel_bgr: np.ndarray | None):
     ang = math.degrees(math.atan2(ys[idx].mean() - cy, xs[idx].mean() - cx))
     rad = math.radians(ang)
     return speed, ang, speed * math.cos(rad), speed * math.sin(rad)
+
+
+def describe_wind(speed, angle, wind_x, wind_y) -> str:
+    return f"{speed} mph @ {angle:+.0f}° -> components ({wind_x:+.1f}, {wind_y:+.1f})"
+
+
+def crop_wind(frame_bgra) -> np.ndarray | None:
+    """BGR crop of the picked wind region, or None when it isn't picked."""
+    bgr = cv2.cvtColor(frame_bgra, cv2.COLOR_BGRA2BGR)
+    h_img, w_img = bgr.shape[:2]
+    region = get_region(_HERE, "wind", w_img, h_img)
+    if region is None:
+        return None
+    x0 = max(0, region["left"])
+    y0 = max(0, region["top"])
+    x1 = min(w_img, region["left"] + region["width"])
+    y1 = min(h_img, region["top"] + region["height"])
+    return bgr[y0:y1, x0:x1]
+
+
+def wind_diff(a: np.ndarray, b: np.ndarray) -> float:
+    """Mean pixel diff of two wind crops; 255 when their shapes differ."""
+    if a.shape != b.shape:
+        return 255.0
+    return float(cv2.absdiff(a, b).astype(np.float32).mean())
+
+
+def match_or_save_wind_sample(
+    wind_crop: np.ndarray | None, seen: list, threshold: float,
+) -> str | None:
+    """Return the name of the saved wind sample this crop matches (diff
+    below `threshold`), saving it as a new sample first when the state
+    hasn't been seen before.
+
+    `seen` holds (name, image) pairs and is mutated in place. The name is
+    what log_throw records as wind_sample — without it the throws table
+    can't answer "what does wind state X do to landing_x", which is the
+    input the wind-conditioned release predictor needs (the column was
+    silently NULL on every throw before 2026-06-10).
+
+    Returns None when there's no wind crop (wind region not picked).
+    """
+    if wind_crop is None or wind_crop.size == 0:
+        return None
+    for name, ref in seen:
+        if wind_diff(wind_crop, ref) < threshold:
+            return name
+    WIND_SAMPLES_DIR.mkdir(parents=True, exist_ok=True)
+    # Index suffix: the bare %H%M%S stamp collided (and silently
+    # overwrote) when two new states arrived within one second.
+    stamp = datetime.now().strftime("%H%M%S")
+    name = f"sample_{stamp}_{len(seen):03d}.png"
+    cv2.imwrite(str(WIND_SAMPLES_DIR / name), wind_crop)
+    seen.append((name, wind_crop))
+    return name
+
+
+def load_wind_samples() -> list[tuple[str, np.ndarray]]:
+    """The (name, image) pairs saved so far."""
+    samples = []
+    for p in sorted(WIND_SAMPLES_DIR.glob("*.png")):
+        img = cv2.imread(str(p), cv2.IMREAD_COLOR)
+        if img is not None:
+            samples.append((p.name, img))
+    return samples

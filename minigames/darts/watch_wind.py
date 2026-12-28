@@ -17,41 +17,28 @@ from datetime import datetime
 from pathlib import Path
 
 import cv2
-import numpy as np
 
 sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 
 from common.capture import grab_region
 from common.options import argv_value
 from common.window import get_bounds, WindowNotFoundError
-from minigames.darts.main import WINDOW_TITLE, crop_wind
+from minigames.darts.main import WINDOW_TITLE
+from minigames.darts.wind import WIND_SAMPLES_DIR, crop_wind, load_wind_samples, wind_diff
 
-_HERE = Path(__file__).parent
-OUT_DIR = _HERE / "assets" / "wind_samples"
 POLL_SECONDS = 1.0  # how often to check; wind changes between throws
 
 
-def _diff(a: np.ndarray, b: np.ndarray) -> float:
-    if a.shape != b.shape:
-        return 255.0
-    return float(cv2.absdiff(a, b).astype(np.float32).mean())
-
-
 def run():
-    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    WIND_SAMPLES_DIR.mkdir(parents=True, exist_ok=True)
 
     threshold = argv_value("--threshold", 5.0)
     print(f"Watching wind region (Ctrl-C to stop). Dedup threshold={threshold}.")
-    print(f"Saving distinct samples to {OUT_DIR}")
+    print(f"Saving distinct samples to {WIND_SAMPLES_DIR}")
     print("Play normally — every distinct-looking wind state will be captured once.")
 
-    seen: list[tuple[str, np.ndarray]] = []
-
     # Seed with any previously-saved samples so reruns build on prior state.
-    for p in sorted(OUT_DIR.glob("*.png")):
-        img = cv2.imread(str(p), cv2.IMREAD_COLOR)
-        if img is not None:
-            seen.append((p.name, img))
+    seen = load_wind_samples()
     if seen:
         print(f"Loaded {len(seen)} existing samples.")
 
@@ -72,7 +59,7 @@ def run():
         is_new = True
         closest_diff = 999.0
         for _, ref in seen:
-            d = _diff(wind, ref)
+            d = wind_diff(wind, ref)
             if d < closest_diff:
                 closest_diff = d
             if d < threshold:
@@ -82,7 +69,7 @@ def run():
         if is_new:
             stamp = datetime.now().strftime("%H%M%S")
             name = f"sample_{stamp}.png"
-            cv2.imwrite(str(OUT_DIR / name), wind)
+            cv2.imwrite(str(WIND_SAMPLES_DIR / name), wind)
             seen.append((name, wind))
             print(f"  + new wind state: {name} (closest existing was {closest_diff:.1f} away). Total samples: {len(seen)}")
 

@@ -14,6 +14,7 @@ from minigames.darts.main import (
     VY_NOISE_MAX_PX_S,
     _aim_fire_decision,
     _calm_ab_arm,
+    _describe_band,
     _is_noise_vy,
     _next_red_streak,
 )
@@ -187,3 +188,12 @@ def test_red_streak_breaks_on_non_red_hit_miss_or_unknown():
     # Rebuilds cleanly after a break.
     assert _next_red_streak(0, 1) == 1
     assert _next_red_streak(1, 1) == 2
+
+
+def test_describe_band_names_the_band_the_pass_was_held_against():
+    static = f"[{VY_AIM_LO},{VY_AIM_HI}] px/s"
+    model_aim = ((-48, -40), -44, 2.5)
+    assert _describe_band(None, None) == f"band {static}"
+    assert _describe_band(model_aim, "band") == f"band_ab {static}"
+    assert _describe_band(model_aim, None) == "model band [-48,-40] px/s (best vy=-44, ev=2.50)"
+    assert _describe_band(model_aim, "model").startswith("model_ab band [-48,-40]")

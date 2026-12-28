@@ -1,10 +1,10 @@
-"""Tests for the multi-pass post-throw score picker in darts.main."""
-from minigames.darts.main import _pick_best_score_after, VALID_SCORE_INCREMENTS
+"""Tests for the multi-pass post-throw score picker in darts.score."""
+from minigames.darts.score import _pick_best_score_after, VALID_SCORE_INCREMENTS
 
 
 def test_valid_increments_match_stripe_color_keys():
     """Sanity: the valid-increment set is the same as the stripe-color mapping."""
-    from minigames.darts.main import STRIPE_COLOR_BY_INCREMENT
+    from minigames.darts.score import STRIPE_COLOR_BY_INCREMENT
     assert VALID_SCORE_INCREMENTS == frozenset(STRIPE_COLOR_BY_INCREMENT.keys())
 
 
@@ -85,3 +85,17 @@ def test_zero_increment_not_in_valid_set():
         post_readings=[10, 10, 10, 13],  # many no-change reads, one +3
     )
     assert (after, incr) == (13, 3)
+
+
+def test_read_throw_score_columns(monkeypatch):
+    """The OCR'd increment decides the bullseye flag and stripe color; an
+    unreadable score leaves both NULL rather than logging a non-bullseye."""
+    from minigames.darts import score
+    monkeypatch.setattr(score, "read_score", lambda crop: crop)
+    red = score.read_throw_score(10, [10, 15], 15)
+    assert (red["score_after_int"], red["score_increment"]) == (15, 5)
+    assert (red["bullseye"], red["stripe_color"]) == (1, "red")
+    green = score.read_throw_score(10, [], 13)
+    assert (green["bullseye"], green["stripe_color"]) == (0, "green")
+    unread = score.read_throw_score(10, [None], None)
+    assert (unread["bullseye"], unread["stripe_color"]) == (None, None)

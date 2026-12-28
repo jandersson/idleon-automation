@@ -97,3 +97,63 @@ def compute_arm_centroid(
         return None, area
     centroid_y = int(np.mean(coords[:, 0, 1]))
     return centroid_y, area
+
+
+class ArmTracker:
+    """The arm-motion signal of every poll, fed one frame at a time."""
+
+    def __init__(self):
+        # Frame history for arm-motion centroid computation. We diff the
+        # current frame against one ~REF_MOTION_DT_S old — NOT simply the
+        # previous poll — so the per-diff motion magnitude (and MIN_AREA's
+        # dropout behavior) stays calibrated no matter how fast the poll
+        # loop runs. Each entry is (wall_time, bgr).
+        self._history: list[tuple[float, np.ndarray]] = []
+        self._prev_y: int | None = None  # last VALID centroid, for the vy discriminator
+        self._prev_t = 0.0  # wall time of that centroid
+
+    def _reference_frame(self, now: float) -> np.ndarray | None:
+        # Reference frame for the motion diff: the history entry whose
+        # age is CLOSEST to REF_MOTION_DT_S (None during the first
+        # ~250ms). Was "newest entry >= REF_MOTION_DT_S old", which at
+        # the ~250ms cadence meant exactly 250ms but at the post-sprint
+        # ~119ms cadence silently widened the window to ~357ms — the
+        # arm-motion dropout rate tripled (1-3% -> 6-9% of polls)
+        # starting exactly at the sprint sessions. Closest-to keeps the
+        # diff spacing that MIN_AREA was calibrated against at any
+        # cadence.
+        ref_bgr = None
+        best_age_err = None
+        for ft, fb in self._history:
+            age = now - ft
+            if age < 0.6 * REF_MOTION_DT_S:
+                break  # too fresh for a calibrated diff; later entries only fresher
+            err = abs(age - REF_MOTION_DT_S)
+            if best_age_err is None or err < best_age_err:
+                best_age_err = err
+                ref_bgr = fb
+        return ref_bgr
+
+    def update(self, now: float, cur_bgr: np.ndarray) -> tuple[int | None, int, int | None]:
+        """Return (centroid_y, pixel_count, centroid_vy) for the frame
+        grabbed at `now`; see compute_arm_centroid and centroid_vy_px_s."""
+        ref_bgr = self._reference_frame(now)
+        self._history.append((now, cur_bgr))
+        while now - self._history[0][0] > 2 * REF_MOTION_DT_S:
+            self._history.pop(0)
+        centroid_y, pixel_count = compute_arm_centroid(cur_bgr, ref_bgr)
+        # Swing-pass discriminator (#26): arm-centroid vertical velocity
+        # (px/s) vs the last valid centroid. Validated post-hoc
+        # 2026-06-10 against launch-angle ground truth over 23 fires:
+        # vy < 0 at fire → 9/10 hits, vy > 0 → 10/11 misses. (The first
+        # candidate — re-matching the dart template in the previous
+        # frame — returned None on every live fire: the dart ROTATES
+        # between polls at the ~250ms cadence, so the release-angle
+        # template can't match the tilted prev-frame dart.) Dropout
+        # bridging (#42) is inherent in the time denominator: dt is the
+        # real elapsed time since the last valid centroid, capped by
+        # MAX_VY_DT_S inside centroid_vy_px_s.
+        centroid_vy = centroid_vy_px_s(centroid_y, self._prev_y, now - self._prev_t)
+        if centroid_y is not None:
+            self._prev_y, self._prev_t = centroid_y, now
+        return centroid_y, pixel_count, centroid_vy

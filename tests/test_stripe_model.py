@@ -42,7 +42,7 @@ def _log(db, idx, **kw):
 
 def test_valid_increments_match_stripe_table():
     """The model's score domain must track the game's stripe values."""
-    from minigames.darts.main import STRIPE_COLOR_BY_INCREMENT
+    from minigames.darts.score import STRIPE_COLOR_BY_INCREMENT
     assert VALID_INCREMENTS == frozenset(STRIPE_COLOR_BY_INCREMENT.keys())
 
 

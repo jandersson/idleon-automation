@@ -2,6 +2,7 @@
 import numpy as np
 
 from minigames.darts.arm_motion import (
+    ArmTracker,
     MAX_VY_DT_S,
     MIN_AREA,
     WHITE_HSV_HIGH,
@@ -129,3 +130,22 @@ def test_hsv_bounds_constants_have_expected_shape():
     assert WHITE_HSV_LOW.shape == (3,)
     assert WHITE_HSV_HIGH.shape == (3,)
     assert WHITE_HSV_LOW[2] < WHITE_HSV_HIGH[2]  # V band non-empty
+
+
+def test_tracker_diffs_against_the_frame_closest_to_the_calibrated_age():
+    """Frames 0.30s and 0.20s old are equally far from REF_MOTION_DT_S,
+    0.12s is too fresh to diff against: the velocity is measured between
+    polls, but the mask only ever against a ~250ms-old frame."""
+    def arm_at(y):
+        frame = _frame()
+        frame[y:y + 15, 30:45] = (255, 255, 255)
+        return frame
+
+    tracker = ArmTracker()
+    assert tracker.update(10.0, _frame()) == (None, 0, None)     # no history yet
+    assert tracker.update(10.12, arm_at(70)) == (None, 0, None)  # only a 0.12s-old frame
+    y, area, vy = tracker.update(10.25, arm_at(40))              # vs the empty first frame
+    assert (y, area, vy) == (47, 225, None)                      # first valid centroid: no vy
+    y, area, vy = tracker.update(10.36, arm_at(20))              # vs arm_at(70), 0.24s old
+    assert (y, area) == (27, 225)
+    assert vy == round((27 - 47) / 0.11)

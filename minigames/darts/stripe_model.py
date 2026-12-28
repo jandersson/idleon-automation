@@ -26,7 +26,7 @@ from __future__ import annotations
 import sqlite3
 
 # Score values a hit can produce (Throwy Darts stripes). Kept in sync
-# with main.STRIPE_COLOR_BY_INCREMENT by the unit tests.
+# with score.STRIPE_COLOR_BY_INCREMENT by the unit tests.
 VALID_INCREMENTS = frozenset({1, 2, 3, 5})
 
 # Sample floor before the model replaces the static band. ~150 was the
