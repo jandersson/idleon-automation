@@ -12,7 +12,7 @@ Below: bots for Idleon minigames. Each one captures a region of the screen, dete
 
 | Module   | Working | Notes |
 |----------|---------|-------|
-| hoops    | ~40%    | Rim-only template matching (multi-scale, fraction-based regions). Make detection requires multi-pass Tesseract OCR + ball-trajectory cross-check — false positives are rare. Predictor is swappable (`PREDICTOR_KIND` in `main.py`): KNN over past makes (default) or bivariate OLS. Shots logged to `assets/shots.db` with full diagnostics; predictor retrains from past makes on every session start. Per-shot perturbation sweep on consecutive misses at the same hoop. Auto-snapshot + auto-commit at session end. Score 10+ (moving platform) and 20+ (moving hoop) not yet handled — need re-enabling `home_x` machinery and per-shot hoop re-detection respectively. See `minigames/hoops/STRATEGY.md`. |
+| hoops    | ~40%    | Rim-only template matching (multi-scale, fraction-based regions). Make detection combines score OCR, the ball's trajectory and the hoop's respawn. The predictor is swappable (`PREDICTOR_KIND`); the default `make_prob` ranks launch states by their chance of a make and is refitted from `assets/shots.db` at every start. Misses at the same hoop step through a perturbation sweep. The DB and its snapshot are committed at session end. From score 10 the hoop is re-read as the platform nears the target. The oval phase after 20 makes is only logged so far (#59). See `minigames/hoops/STRATEGY.md`. |
 | darts    | ~30%    | Release-pose template matching fires consistently. Wind region is captured, dedup-saving distinct states builds the wind library as you play. Score-region diff per throw. Multi-template per spawn-height (the dominant accuracy variable) not yet built. |
 | chopping | ~90%    | The most developed bot. Fully hands-off: auto-locates the overlay (environment-proof), auto-clicks Play Game, fires **planned shots** (`planner.py` — scheduled zone-center impacts with a measured error model, EV candidate ranking against an empirical death-risk curve, cross-sweep candidates), banks via starve exit or death (points bank either way). Complete PTS digit library gives a per-chop ground-truth score trail. Best 52 vs human 66. Mechanics + architecture in `docs/chopping_notes.md`; history in [#46](https://github.com/jandersson/idleon-automation/issues/46). |
 | catching | ~30%    | Early bot with real instrumentation: fly + hoop detectors, flap controller, per-flap logging to `assets/catching.db` (632 flaps / 18 runs), digit capture, dynamics fitting (`catching-fit-dynamics`, `CATCHING_USE_MODEL`). Open work under [`label:minigame:catching`](https://github.com/jandersson/idleon-automation/issues?q=is%3Aissue+label%3A%22minigame%3Acatching%22): #47 tracking, #52 hoop-colour scoring, #60 anchor+biome colours, #61 apex phase-lock, #62 sim recalibration. |
@@ -81,7 +81,7 @@ Two ways to stop a running bot:
 
 ### 🏀 hoops
 
-Basketball minigame. Platform oscillates vertically (and horizontally at score ≥10); hoop repositions randomly between shots (and moves continuously at score ≥20). Bot detects both, fires a click when the platform crosses a target Y derived from `OFFSET_ANCHORS`. Resolution-agnostic via multi-scale `matchTemplate`. Game-start prompt detection skips counting the wake-up click; game-over detection exits cleanly with final session stats.
+Basketball minigame. The platform bobs vertically (and circles after 20 makes); the hoop respawns at a random position after each make and drifts sideways from score 10. The bot detects both and fires a click when the platform crosses the target Y chosen by the predictor. Resolution-agnostic via multi-scale `matchTemplate`. Game-start prompt detection skips counting the wake-up click; game-over detection exits cleanly with final session stats.
 
 **First-run setup:**
 
@@ -100,11 +100,8 @@ uv run hoops-pick-game-over
 **Then run:** `uv run hoops`
 
 **Tuning knobs** in `minigames/hoops/main.py`:
-- `SHOT_STRATEGY` — `"direct"` (default; tune offsets so the ball arc passes through the rim) or `"overshoot"` (aim past the rim and rely on `_try_rescue` clicking the ball mid-flight to drop it through). Each has its own `OFFSET_ANCHORS` and `BALL_X_TOLERANCE`.
-- `OFFSET_ANCHORS_DIRECT` / `OFFSET_ANCHORS_OVERSHOOT` — list of `(hoop_y, offset)` anchor points; offset for any hoop_y is linearly interpolated between them. Higher offset = fire when platform is lower = more arc.
-- `Y_TOLERANCE`, `REQUIRED_DIRECTION`, `POST_SHOT_COOLDOWN` — firing-window controls.
-- `X_TOLERANCE` — at score ≥10 the platform moves horizontally; the bot anchors a `home_x` and only fires when within tolerance. Set huge (default `9999`) to disable.
-- `RESCUE_WINDOW`, `BALL_X_TOLERANCE` — mid-flight ball drop. Ball detection uses motion masking (frame-to-frame diff ANDed with the orange HSV mask) so it doesn't lock onto the static rim.
+- `PREDICTOR_KIND` — how the launch height is chosen: `make_prob` (default) or one of the alternatives described above the constant. The launcher's dropdown and `HOOPS_PREDICTOR_KIND` override it.
+- `Y_TOLERANCE`, `REQUIRED_DIRECTION`, `LOW_HOOP_DOWN_THRESHOLD`, `POST_SHOT_COOLDOWN` — firing-window controls.
 - `MONITOR_MODE` — set False to skip per-shot screenshot dumps.
 
 **Helper scripts:**

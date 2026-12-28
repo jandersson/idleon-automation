@@ -198,7 +198,7 @@ investigations:
   occasionally misreads small score digits (`0` → `1`) producing false-
   positive makes. The current `_log_shot_result` rejects any "OCR-said-make"
   shot where `ball_x_at_rim_height` is more than `TRAJECTORY_MAKE_TOLERANCE`
-  (60px) from `hoop_x`. Don't drop the trajectory check just because OCR
+  (80px) from `hoop_x`. Don't drop the trajectory check just because OCR
   multi-pass voting is on — they're complementary.
 
 - **Pre-shot OCR fails ~20-30% of the time** (animation residuals between

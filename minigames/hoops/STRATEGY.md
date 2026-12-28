@@ -29,8 +29,8 @@ you care about specifics.
   - Score ≥10 → hoop starts moving horizontally (subtle, between shots)
   - Score ≥20 → hoop pans more aggressively / further between shots
   - Score ≥30 → hoop moves on both axes between shots
-  The platform's motion is purely vertical at every score tier.
-  Bot doesn't currently handle the moving hoop. See "Open problems".
+  The platform's motion is purely vertical until the oval phase after
+  20 makes, where it circles (#59). See "Open problems".
 - **Reward thresholds** (gem-payout Hoops): trophy at a single-game
   score ≥40; Hoops pet at combined-3-try score ≥66; per-tier gem
   values not on any public page I could reach.
@@ -62,13 +62,12 @@ you care about specifics.
   by firing and logging, not by holding back when uncertain.
 - **At score ≥10**, the hoop starts moving horizontally between shots
   (corrected 2026-05-23: the wiki claimed the platform was what moved;
-  live observation showed otherwise). The platform stays stationary in x
-  at every score tier. The `home_x` / `X_TOLERANCE` machinery was built
-  for the wrong subject and is disabled (tolerance=9999); left in place
-  as machinery in case score-30+ surprises us.
-- **At score ≥20**, the hoop motion gets more aggressive. Bot reads
-  hoop position once per shot when target_y is None, so by fire time
-  the position can be stale. Not handled yet.
+  live observation showed otherwise). The bot re-reads the hoop as the
+  platform nears the target (`DRIFT_SCORE_MIN`,
+  `DRIFT_REDETECT_APPROACH_PX`) and carries the offset over.
+- **At score ≥20**, the hoop motion gets more aggressive. The
+  same re-read applies, but the hoop keeps moving during the ~1.5s
+  flight, which the aim ignores (#76).
 - **At score ≥30**, the hoop moves on both axes. Not handled.
 
 ## Scoring
@@ -82,19 +81,22 @@ you care about specifics.
 
 1. **Detect rim** — `find_rim` in `detector.py` template-matches `rim.png`
    against the right half of the frame at multiple scales. Returns
-   (hoop_x, hoop_y) at conf ≥ 0.5.
-2. **Pick offset** — `_compute_offset` calls a fitted `Predictor` that
-   returns the predicted optimal `platform_y` for this hoop. Offset =
-   target_y − hoop_y. Plus a perturbation if previous shots at the same
-   hoop position missed (perturbation sweep, see below).
+   (hoop_x, hoop_y) at conf ≥ 0.45.
+2. **Pick target** — `_Session._select_target` starts from the fitted
+   per-direction predictor (`_compute_offset`) plus a perturbation if
+   previous shots at this hoop missed (see below). With the default
+   `make_prob`, the model then ranks the launch states seen in the live
+   bob and picks the most makeable one, direction included. Free
+   pre-game shots explore the bob range instead.
 3. **Wait for platform** — sample `find_platform` until the platform
-   crosses target_y going up (`REQUIRED_DIRECTION="up"`) within
-   `Y_TOLERANCE=6` px.
-4. **Fire** — `click(hoop_x, hoop_y)` (window-relative). 10–40 ms random
-   delay before, ±3 px positional jitter.
+   crosses target_y in the target's direction within `Y_TOLERANCE=6` px.
+4. **Fire** — `click(hoop_x, hoop_y)` (window-relative), with ±3 px
+   positional jitter. Nothing runs between the decision and the click.
 5. **Capture flight** — frames written to
    `assets/monitor/shot_NNN_<ts>/flight_*.png` for 4 seconds.
-6. **Detect make/miss** — three signals must agree:
+6. **Detect make/miss** (`make_detection.py`) — a make needs the first
+   three signals to agree; the start prompt disappearing, the hoop
+   respawning or a later score can also prove one:
    - **OCR** (`common.score_ocr.read_score`) — multi-pass tesseract
      voting on the score region, 4 passes (PSM 8, 10, inverted, dilated)
      require ≥ 2 agreement.
@@ -102,33 +104,27 @@ you care about specifics.
      is 1 or 2 (a real per-shot increment). The anchor advances even on
      ambiguous multi-shot OCR drops, so the live count stays accurate.
    - **Trajectory cross-check** —
-     `abs(ball_x_at_rim_height - hoop_x) ≤ TRAJECTORY_MAKE_TOLERANCE (60 px)`.
+     `abs(ball_x_at_rim_height - hoop_x) ≤ TRAJECTORY_MAKE_TOLERANCE (80 px)`.
      Rejects tesseract misreads where the ball clearly missed.
 7. **Log** — one row to `assets/shots.db` with all the above plus
    diagnostic columns (predicted_offset, perturbation, code_commit,
    predictor_kind, ball_apex_y, etc.).
-8. **Update perturbation tracking** — if missed, increment
-   `misses_at_current_hoop` so the next shot at this same position
-   tries a different offset perturbation.
+8. **Update perturbation tracking** — `_HoopTracking.after_shot` steps
+   the sweep after a miss, unless the ball arrived in-band, where the
+   same target is fired again.
 9. **Snapshot + commit** — at session end, regenerate
-   `assets/shots_snapshot.json` (gitignored DB → tracked aggregate)
-   and auto-commit + push (within 09:00–22:00 Stockholm).
+   `assets/shots_snapshot.json` and auto-commit it with `shots.db`
+   (pushed within `common.auto_commit.PUSH_WINDOW`).
 
 ## Predictor
 
-`PREDICTOR_KIND` in `main.py` selects between two implementations in
-`common/predictor.py`:
-
-- **`"knn"` (default)** — `KnnPredictor`. Inverse-distance-weighted KNN
-  over past makes' (hoop_y, hoop_x, platform_y) tuples. K=5. Adapts to
-  local curvature in the optimal-py surface; recommended.
-- **`"bivariate"`** — `BivariatePredictor`. Closed-form OLS for
-  `target_y = a·hoop_y + b·hoop_x + c`. Faster but biased in regions
-  far from the training-data cluster — needed hardcoded overrides for
-  low-hoop_x regions before we switched. Kept as A/B baseline.
-
-`fit_knn(rows, k)` / `fit_bivariate(rows)` are the factory functions;
-both take rows from `common.shot_log.fetch_makes(conn, direction)`.
+`PREDICTOR_KIND` in `main.py` selects an implementation from
+`common/predictor.py`. The default, `make_prob`, models the chance of a
+make from the hoop position, platform height and platform velocity, and
+falls back to a per-direction GP until enough shots carry a velocity.
+The alternatives (`knn`, `bivariate`, `gp`, `trajectory_*`) are described
+above the constant and in `docs/predictors.md`. Rows come from
+`minigames/hoops/shot_log.py`.
 
 ## Perturbation sweep
 
@@ -137,9 +133,12 @@ life. After each consecutive miss at the same (hoop_x, hoop_y), the
 next shot adds a perturbation to the predicted offset:
 
 ```
-[0, -8, 8, -16, 16, -24, 24, -32, 32, -48, 48, -64, 64, -80, 80]
+[0, -8, 8, -16, 16, -24, 24, -32, 32]
 ```
 
+Steps grow with the predictor's uncertainty but stay within ±32 px, since
+no bigger step had ever scored (#37). After a back-rim bounce-out the next
+shot alternates between a shorter nudge and the normal sweep (#97).
 Make or hoop-position change resets the counter. Each perturbed shot
 gets logged with the perturbation, so makes from explored offsets feed
 back into the predictor on next session.
@@ -148,23 +147,21 @@ back into the predictor on next session.
 
 | Constant | Purpose | When to revisit |
 |---|---|---|
-| `PREDICTOR_KIND` | "knn" or "bivariate" | A/B comparing predictor variants |
+| `PREDICTOR_KIND` ("make_prob") | Which predictor aims | A/B comparing predictor variants |
 | `Y_TOLERANCE` (6) | Px window around target_y to fire on `in_window` | If bot fires too often or never |
-| `REQUIRED_DIRECTION` ("up") | Platform direction at fire | Have not had reason to flip since the dir=up regime was found |
+| `REQUIRED_DIRECTION` ("up") | Default platform direction at fire; `make_prob` picks its own, and hoops at y ≥ `LOW_HOOP_DOWN_THRESHOLD` default to "down" | Have not had reason to flip since the dir=up regime was found |
 | `PERTURBATION_SEQUENCE` | Miss-driven offset sweep | If stuck regions need wider exploration |
-| `TRAJECTORY_MAKE_TOLERANCE` (60) | Px window for ball-at-rim-x to count as a make | If real makes are getting rejected as overshoots |
+| `TRAJECTORY_MAKE_TOLERANCE` (80) | Px window for ball-at-rim-x to count as a make | If real makes are getting rejected as overshoots |
 | `COLD_START_OFFSET` (20) | Used until ≥4 makes are in the DB for the predictor to fit | New install, or DB wiped |
 
 ## Open problems
 
-1. **Score ≥10 moving hoop** — bot reads hoop position once when
-   `target_y` is None, then spends ~seconds waiting for the platform
-   to reach target_y. By fire time the hoop has drifted. Fix is to
-   re-detect hoop position right before firing (and recompute target_y
-   off the fresh position) rather than caching the first detection.
-2. **Score ≥30 two-axis hoop motion** — same fix as above probably
-   covers it, since the re-detection picks up both axes. Verify after
-   the score-10 fix lands.
+1. **Hoop drift during the flight** — the hoop is re-read just before
+   the shot, but it keeps moving for the ~1.5s the ball is in the air.
+   `hoop_vx` is logged for a lead (#76).
+2. **Oval phase after 20 makes** — the platform circles, so the aim
+   for a vertical bob doesn't apply. The bot only fires to collect data
+   there (#59).
 3. **Tesseract is unreliable on tiny pixel-art digits.** Multi-pass
    voting cuts most misreads but not all. The durable fix is template
    matching against pre-extracted digit PNGs (see
@@ -182,22 +179,13 @@ value-per-effort. Drop entries as they ship.
   perturbation finally landed; skipping it would have given those 4
   lives back to good shots later in the session. Cheapest win on the
   list.
-- **GP-variance-scaled perturbation step.** GpPredictor exposes
-  `predict_with_std`. The hoop only respawns on a make, so *skipping*
-  uncertain shots is wrong — it just burns lives standing still. The
-  useful move is to consume σ as a step-size signal: high σ (sparse
-  region, predictor is guessing) → take bigger sweep steps (e.g.
-  ±16, ±32, ±64) to walk into the make zone fast; low σ → keep the
-  current ±8 fine-tuning. Same mechanism as the existing
-  PERTURBATION_SEQUENCE, just adaptive.
 - **Directional perturbation from ball trajectory.** Current sweep is
   symmetric (`-8, +8, -16, +16, ...`) and ignores where the ball
   actually landed. Each miss already logs `ball_x_at_rim_height` and
   `ball_landing_x`; if the ball was short, push offset one way; if
   long, the other. Higher information yield per miss than blind
-  sweeping. Combines with the variance-scaled step above: σ sets the
-  *magnitude* of the next perturbation, ball trajectory sets its
-  *sign*.
+  sweeping. σ already scales the step; the trajectory would set its
+  *sign*. The back-rim nudge (#97) tests this for one kind of miss.
 - **Bigger sample base.** 58 clean makes (post-rattle filter,
   2026-05-05) train the GP. Every additional clean session shrinks the
   high-variance regions automatically; comes for free with play time.
