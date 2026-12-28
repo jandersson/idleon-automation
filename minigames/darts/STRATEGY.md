@@ -448,7 +448,7 @@ value-per-effort. Drop entries as they ship.
 - **Click-timing audit on every minigame** — done for hoops and darts
   (2026-05-04 / 05). When adding a new minigame, audit the path from
   trigger detection to click landing for any disk writes or full-
-  window grabs sneaking in. See CLAUDE.md "Click timing".
+  window grabs sneaking in. See AGENTS.md "Click timing".
 - **Tighten 9-dart streak detection to bullseyes only.** With the
   +1/+2/+3/+5 stripe scoring confirmed, a bullseye gives a +5 score
   increment while regular stripes give +1/+2/+3. Once score-OCR is
@@ -460,5 +460,5 @@ value-per-effort. Drop entries as they ship.
   are user-facing options today only via editing source. Once there
   are 2+ such per-minigame toggles, expose them as launcher
   checkboxes / settings (alongside or replacing the existing per-bot
-  buttons in `ui/launcher.py`). Same idea would apply to hoops'
+  buttons in `ui/launcher/bots_tab.py`). Same idea would apply to hoops'
   `RESCUE_ENABLED`, `PREDICTOR_KIND`, etc.

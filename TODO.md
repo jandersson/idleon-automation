@@ -58,7 +58,7 @@ recent-changes snapshot that don't fit a single issue.
   chopping first as the least template-sensitive bot). Summary of the
   original ask:
   (1) Mac compatibility — `pygetwindow` is Windows-only in practice
-  (CLAUDE.md header): `common/window.get_bounds` needs a macOS backend
+  (AGENTS.md header): `common/window.get_bounds` needs a macOS backend
   (Quartz via pyobjc, `CGWindowListCopyWindowInfo` title match); mss +
   pyautogui work on macOS but need Accessibility + Screen Recording
   permissions; Retina scaling means mss pixels ≠ pyautogui points (2x)

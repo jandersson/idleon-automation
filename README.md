@@ -153,9 +153,9 @@ Tune `LEAF_HSV` / `GREEN_HSV` / `GOLD_HSV` / `RED_HSV_LOW` / `RED_HSV_HIGH` in `
 
 ### 🪰 catching
 
-Flappy-Bird-style: click to gain altitude, navigate the fly through a series of hoops. **Currently scaffold only** — needs a fly template and a working `find_next_gap` implementation before it runs.
+Flappy-Bird-style: click to gain altitude, navigate the fly through a series of hoops.
 
-**Setup so far:** `catching-pick-play-region`, `catching-capture`. Real detector code is the next step.
+**Run it:** `uv run catching`. The default controller uses hand-tuned timing; `--model` (or `CATCHING_USE_MODEL`) times flaps from the fitted dynamics in `assets/dynamics.json`, and `--planner` (or `CATCHING_PLANNER`) adds the phase-locked flap planner. `--trace` writes a per-poll CSV to `assets/traces/`, and `--save-frames` keeps the frames. `uv run catching-sim` runs the same flap policy against a simulator, without the game.
 
 ### ⛏️ mining
 
@@ -174,24 +174,27 @@ common/
   window.py        find game window by title substring
   region_picker.py click-two-corners popup helper
   regions.py       load/save per-minigame regions.json
-  templates.py     multi-scale matchTemplate helpers
+  templates.py     template cache, multi-scale matchTemplate, prompt and banner search
+  vision.py        BGR / gray / HSV-mask helpers
+  options.py       CLI and environment toggles
   session_log.py   tee stdout to per-session log files
-  shot_log.py      SQLite schema + log_shot + fetch_makes
+  db_log.py        shared SQLite open/migrate/insert plumbing for the bot logs
   predictor.py     Predictor protocol, KnnPredictor, BivariatePredictor
   ball_trajectory  HSV+motion ball tracker over flight frames
   score_ocr.py     multi-pass tesseract score reader
+  score_digits.py  template readers for the pixel-font scores
   idleon_save.py   read & decode the local Idleon save (Haxe format)
   auto_commit.py   stage+commit+push a single file from inside a bot
-  review_nag.py    "you've played N sessions since last review" nudge
   tries_counter.py persisted shared chopping/catching/mining tries count
 minigames/
   hoops/           basketball — see minigames/hoops/STRATEGY.md
   darts/           throwy darts — release-pose template, wind capture
   chopping/        leaf+zones HSV bot, separate leaf/bar regions
-  catching/        scaffold — flappy-bird-style, detectors not built
-  mining/          scaffold — cart-jump-slam, anchor-template work pending
+  catching/        flappy-bird-style: flap policy shared by the bot and its simulator
+  mining/          cart-jump-slam: plank-anchored detectors, jump/slam policy
+  fishing/         charge-cast bot with a fitted cast model
 ui/
-  launcher.py      Tk launcher: Bots / Setup / Frames tabs
+  launcher/        Tk launcher: bots, setup, frames, SQL, books, cards and stamps tabs
 scripts/
   dump_shots.py    snapshot shots.db → tracked JSON
   dump_idleon_save inspect the decoded Idleon save
@@ -204,7 +207,7 @@ docs/
 ## Where to start (coming back to this after a while)
 
 1. **`README.md`** (this file) — what works, what doesn't, how to install.
-2. **`CLAUDE.md`** — architecture conventions + the "Hoops: established
+2. **`AGENTS.md`** — architecture conventions + the "Hoops: established
    findings" section (settled experiments not to redo).
 3. **`minigames/hoops/STRATEGY.md`** — end-to-end pipeline for the
    hoops bot: detect → predict → fire → validate → log → snapshot.

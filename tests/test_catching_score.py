@@ -1,6 +1,6 @@
 """Unit tests for the catching PTS score reader (minigames/catching/score.py).
 
-Synthetic only — no live captures (per CLAUDE.md). The digit glyphs here are
+Synthetic only — no live captures (per AGENTS.md). The digit glyphs here are
 deliberately simple, distinguishable shapes (a bar vs a ring); the point is
 the pipeline (binarize -> isolate components -> tolerant match -> assemble),
 not the real font, which is validated visually against observe frames.

@@ -7,7 +7,7 @@ name" check would have flagged it without running the code.
 
 This is NOT a full style linter — we only run pyflakes (correctness
 checks like undefined names, unused imports, unused locals), not
-opinionated rules. Per CLAUDE.md "no linter or formatter config" —
+opinionated rules. Per AGENTS.md "no linter or formatter config" —
 the spirit of that rule is "don't impose style"; correctness checks
 that catch real bugs without execution are a different category.
 """

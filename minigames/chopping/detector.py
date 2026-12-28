@@ -250,7 +250,7 @@ def leaf_vx_px_s(
     """Leaf horizontal velocity in px/SECOND (sign = direction) from
     recent (wall_time, x) samples; None until the usable track spans
     min_span_s. px/s, not px/poll — cadence-invariant, same units rule
-    as the darts arm signal (see CLAUDE.md).
+    as the darts arm signal (see AGENTS.md).
 
     Only samples since the leaf's most recent direction reversal are
     used. The leaf accelerates as the round progresses (game fact,
@@ -364,7 +364,7 @@ def zone_layout(bar_frame: np.ndarray, min_pixels_per_col: int = 2) -> str:
 
 
 # 'Play Game' start-prompt detection (2026-07-11): the same dynamic
-# overlay pattern as mining (CLAUDE.md — the prompt anchors above the
+# overlay pattern as mining (AGENTS.md — the prompt anchors above the
 # player, so coordinates can't be cached). The template is the shared
 # 'PLAY GAME' sprite (identical across the in-map minigames; mining's
 # template matched chopping's live prompt at 0.992), stored per-bot at
@@ -396,7 +396,7 @@ def find_game_over(
 # The minigame overlay is anchored above the PLAYER, so its screen
 # position changes per environment (a new-map run pointed the picked
 # regions at scenery and the bot exited on 'bar dead' in 4s). Same
-# lesson as the Play button in CLAUDE.md: in-world UI needs visual
+# lesson as the Play button in AGENTS.md: in-world UI needs visual
 # detection, not coordinate caching. The bar is the most findable
 # object on screen — a wide, thin horizontal band where zone green and
 # red coexist — and every other region hangs off it at fixed offsets

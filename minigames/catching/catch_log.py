@@ -10,7 +10,7 @@ Mirrors minigames/mining/jump_log.py and minigames/darts/shot_log.py: a
 per-action table + a per-run summary, the shared common.db_log plumbing, an
 append-only late-column list, and open_db / log_* / set_outcome helpers. The
 DB is named for the game (catching.db), the table for the action (flaps),
-per the CLAUDE.md convention.
+per the AGENTS.md convention.
 
 Outcome is NULL for now: the bot has no game-over / attempt detection yet
 (issue #47), so the fatal-flap label can't be filled until that lands. The

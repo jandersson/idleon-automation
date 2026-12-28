@@ -2,7 +2,7 @@
 
 Agent conventions for this repo. The full project guide — architecture,
 per-minigame patterns, the commit/push and testing workflow — is in
-[`../CLAUDE.md`](../CLAUDE.md). This file adds the cross-cutting rule for work an
+[`../AGENTS.md`](../AGENTS.md). This file adds the cross-cutting rule for work an
 agent *discovers* but doesn't finish in the current task.
 
 ## File an issue for every refinement you find

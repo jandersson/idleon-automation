@@ -55,7 +55,7 @@ POLL_INTERVAL = 0.02
 # grab + template match) is cheap but the flap loop must stay fast, and the
 # score only ticks on a hoop pass-through, so ~2 Hz captures every change.
 # Sampled AFTER the flap block so it never sits between a flap decision and
-# the click (the CLAUDE.md click-timing rule).
+# the click (the AGENTS.md click-timing rule).
 SCORE_SAMPLE_INTERVAL = 0.5
 
 # --save-frames debug capture cadence (seconds). Throttled and placed after

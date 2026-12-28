@@ -83,7 +83,7 @@ landings can't be measured, so the cast model can't train.
    "you're allowed to miss as much as you want" yet "you won't lose if you
    land on a fish" — ambiguous about a pure mine hit. Confirm; it decides
    how hard to weight mine-avoidance vs. the no-fish-timeout bail.
-4. **Hold position independence**: assumed (per the CLAUDE.md
+4. **Hold position independence**: assumed (per the AGENTS.md
    "Idleon clicks are buttons" finding) — the bot holds at play-centre.
    Verify a hold elsewhere casts the same distance.
 5. **Streak strategy**: a Whale is 5 pts but resets the streak. Is

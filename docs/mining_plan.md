@@ -49,7 +49,7 @@ bot:
   digit-bootstrap vehicle the offline `bootstrap_digit_templates.py` can't
   provide for mining (no fixed score region, no saved per-jump frames).
 - **Click-timing fix**: the auto-jump now fires the click *before* the
-  `log_jump` DB insert (issue #5's explicit requirement; CLAUDE.md "Click
+  `log_jump` DB insert (issue #5's explicit requirement; AGENTS.md "Click
   timing"). The plank-x-range compute moved after the click too — it runs
   on the already-captured frame, so the value is identical.
 

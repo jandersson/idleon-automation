@@ -1034,7 +1034,7 @@ class ChoppingBot:
     # ---- firing and logging ---------------------------------------------
 
     def _click_button(self, t: Tick) -> float:
-        """CLAUDE.md fire-first rule: click immediately after deciding —
+        """AGENTS.md fire-first rule: click immediately after deciding —
         no random_delay / disk writes between sample and click, or
         the leaf moves before we click."""
         x, y = _center(t.regions["button"])

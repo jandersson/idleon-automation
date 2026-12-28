@@ -17,7 +17,7 @@ on the Mac — was resolved 2026-06-11 by committing the raw `.db` files
 | `common/score_ocr.py` | tesseract fallback paths are `C:\Program Files\...` under win32; `shutil.which` runs first everywhere. | `brew install tesseract` puts it on PATH. Optionally add darwin fallbacks (`/opt/homebrew/bin`, `/usr/local/bin`). Low priority. |
 | `common/observer.py` | `ctypes.windll` click-through overlay — already `win32`-guarded. | Runs without click-through on macOS. Tooling, not bot-critical. |
 | `common/idleon_save.py` | `%APPDATA%\legends-of-idleon\...\leveldb` + plyvel (dep marker already win32-only). | Launcher item, defer. macOS path is `~/Library/Application Support/legends-of-idleon/Local Storage/leveldb` (verify). Degrades gracefully today. |
-| `ui/launcher.py` | `taskkill /F /T` (has `terminate()` else-branch), `CREATE_NO_WINDOW` (guarded). | Defer; if orphaned bots appear use `start_new_session=True` + `os.killpg` on POSIX. |
+| `ui/launcher/process.py` | `taskkill /F /T` (has `terminate()` else-branch), `CREATE_NO_WINDOW` (guarded). | Defer; if orphaned bots appear use `start_new_session=True` + `os.killpg` on POSIX. |
 | `pyproject.toml` | `plyvel-ci; sys_platform == 'win32'` correctly marked. | Add `pyobjc-framework-Quartz; sys_platform == 'darwin'` for the window backend; `uv lock` resolves universally from Windows. |
 | Templates (hoops/darts/chopping assets) | Captured at 1x through the Windows pipeline. | Covered by capture normalization; recapture individual templates only if confidence is poor on the Mac. |
 | Path handling | Clean — pathlib relative paths throughout. | Nothing to do. |

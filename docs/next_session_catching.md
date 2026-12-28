@@ -10,11 +10,11 @@ catching.
 
 Pivot to the CATCHING minigame in idleon-automation
 (C:\Users\jonaS\dev\idleon-automation). Work in a fresh git worktree
-per CLAUDE.md (one session = one worktree + branch; merge to main
+per AGENTS.md (one session = one worktree + branch; merge to main
 yourself when done).
 
 READ FIRST, in order:
-1. CLAUDE.md (repo root) — cross-cutting patterns. Note the NEW
+1. AGENTS.md (repo root) — cross-cutting patterns. Note the NEW
    "Chopping: established findings" block: the planner-era lessons
    (planned impacts over reactive gates, measured sigma budgets,
    EV ranking, visual overlay auto-location, template OCR, deaths/

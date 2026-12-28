@@ -1,7 +1,7 @@
 """Shared SQLite machinery for the per-bot action logs (#36).
 
 Every bot keeps its own DB and schema (deliberately not shared — see
-CLAUDE.md), but the IO plumbing around them was four identical copies:
+AGENTS.md), but the IO plumbing around them was four identical copies:
 connect with check_same_thread=False (worker threads log outcomes),
 execute the CREATE TABLEs, ALTER TABLE in any late-added columns, insert
 kwargs as a row, update outcome columns on an existing row. That
