@@ -8,8 +8,27 @@ changes contribute to the diff.
 
 Used in concert with `common.regions.get_region(_HERE, "score", win_w, win_h)`.
 """
+from pathlib import Path
+
 import cv2
 import numpy as np
+
+from common.capture import grab_region
+from common.regions import get_region
+
+
+def capture_region_gray(
+    minigame_dir: Path, name: str, left: int, top: int, width: int, height: int,
+) -> np.ndarray | None:
+    """Grab the window and return the picked region `name` as a grayscale crop,
+    or None when that region hasn't been picked."""
+    region = get_region(minigame_dir, name, width, height)
+    if region is None:
+        return None
+    frame = grab_region(left, top, width, height)
+    return score_region(
+        frame, region["left"], region["top"], region["width"], region["height"],
+    )
 
 
 def score_region(

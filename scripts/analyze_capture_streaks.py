@@ -20,22 +20,15 @@ import cv2
 ROOT = Path(__file__).parent.parent
 sys.path.insert(0, str(ROOT))
 
+from common.options import argv_value
 from minigames.darts.detector import find_release_pose
 
 CAPTURES_DIR = ROOT / "minigames" / "darts" / "assets" / "captures"
 
 
-def _arg(name: str, default):
-    if name in sys.argv:
-        i = sys.argv.index(name) + 1
-        if i < len(sys.argv):
-            return type(default)(sys.argv[i])
-    return default
-
-
 def main() -> None:
-    prefix = _arg("--prefix", "")
-    threshold = _arg("--threshold", 0.7)
+    prefix = argv_value("--prefix", "")
+    threshold = argv_value("--threshold", 0.7)
 
     pattern = f"{prefix}*.png" if prefix else "capture_*.png"
     frames = sorted(CAPTURES_DIR.glob(pattern))

@@ -139,7 +139,62 @@ class GpPredictor:
         return float(mu[0]), float(std[0])
 
 
-class TrajectoryKnnPredictor:
+class _TrajectoryPredictor:
+    """Common half of the trajectory predictors: the training points and the
+    nearby-makes envelope that bounds the platform_y scan."""
+
+    def __init__(
+        self,
+        points: list[tuple[float, float, float, float]],
+        makes: list[tuple[float, float, float]] | None,
+        py_scan_step: float,
+        envelope_k: int,
+        envelope_margin_px: float,
+    ):
+        # points: list of (hoop_y, hoop_x, platform_y, ball_landing_x)
+        # makes:  list of (hoop_y, hoop_x, platform_y) for the envelope clamp
+        self.points = points
+        self.makes = makes or []
+        self._step = py_scan_step
+        self._envelope_k = envelope_k
+        self._envelope_margin = envelope_margin_px
+        # Global platform_y envelope from the trained shots — used as the
+        # outer bound when there are no nearby makes to scope to.
+        pys = [p[2] for p in points]
+        self._py_lo = min(pys)
+        self._py_hi = max(pys)
+
+    @property
+    def n(self) -> int:
+        return len(self.points)
+
+    def _envelope(self, hoop_y: float, hoop_x: float) -> tuple[float, float]:
+        """Scan bounds for a query hoop: M nearest makes' platform_y range
+        plus a margin, clipped to the global empirical envelope. If no
+        makes, fall back to the global envelope."""
+        if not self.makes:
+            return self._py_lo, self._py_hi
+        nearest = sorted(
+            self.makes,
+            key=lambda m: (m[0] - hoop_y) ** 2 + (m[1] - hoop_x) ** 2,
+        )[: self._envelope_k]
+        pys = [m[2] for m in nearest]
+        lo = max(min(pys) - self._envelope_margin, self._py_lo)
+        hi = min(max(pys) + self._envelope_margin, self._py_hi)
+        return lo, hi
+
+    def _scan(self, hoop_y: float, hoop_x: float) -> tuple[float, list[float]]:
+        """(envelope low end, platform_y candidates across the envelope)."""
+        lo, hi = self._envelope(hoop_y, hoop_x)
+        pys: list[float] = []
+        py = lo
+        while py <= hi + 1e-9:
+            pys.append(py)
+            py += self._step
+        return lo, pys
+
+
+class TrajectoryKnnPredictor(_TrajectoryPredictor):
     """3D KNN over (hoop_y, hoop_x, platform_y) -> ball_landing_x.
 
     The model maps "what shot was fired" to "where the ball ended up".
@@ -171,38 +226,8 @@ class TrajectoryKnnPredictor:
         envelope_k: int = 5,
         envelope_margin_px: float = 10.0,
     ):
-        # points: list of (hoop_y, hoop_x, platform_y, ball_landing_x)
-        # makes:  list of (hoop_y, hoop_x, platform_y) for the envelope clamp
-        self.points = points
-        self.makes = makes or []
+        super().__init__(points, makes, py_scan_step, envelope_k, envelope_margin_px)
         self.k = min(k, len(points))
-        self._step = py_scan_step
-        self._envelope_k = envelope_k
-        self._envelope_margin = envelope_margin_px
-        # Global platform_y envelope from the trained shots — used as the
-        # outer bound when there are no nearby makes to scope to.
-        pys = [p[2] for p in points]
-        self._py_lo = min(pys)
-        self._py_hi = max(pys)
-
-    @property
-    def n(self) -> int:
-        return len(self.points)
-
-    def _envelope(self, hoop_y: float, hoop_x: float) -> tuple[float, float]:
-        """Scan bounds for a query hoop: M nearest makes' platform_y range
-        plus a margin, clipped to the global empirical envelope. If no
-        makes, fall back to the global envelope."""
-        if not self.makes:
-            return self._py_lo, self._py_hi
-        nearest = sorted(
-            self.makes,
-            key=lambda m: (m[0] - hoop_y) ** 2 + (m[1] - hoop_x) ** 2,
-        )[: self._envelope_k]
-        pys = [m[2] for m in nearest]
-        lo = max(min(pys) - self._envelope_margin, self._py_lo)
-        hi = min(max(pys) + self._envelope_margin, self._py_hi)
-        return lo, hi
 
     def _predict_landing(
         self, hoop_y: float, hoop_x: float, platform_y: float
@@ -223,20 +248,12 @@ class TrajectoryKnnPredictor:
         """Return the platform_y whose modelled trajectory lands closest
         to hoop_x. Scan range is the nearby-makes envelope (or the global
         empirical envelope if no makes were provided)."""
-        lo, hi = self._envelope(hoop_y, hoop_x)
-        best_py: float | None = None
-        best_diff = float("inf")
-        py = lo
-        while py <= hi + 1e-9:
-            pred_landing = self._predict_landing(hoop_y, hoop_x, py)
-            diff = abs(pred_landing - hoop_x)
-            if diff < best_diff:
-                best_diff = diff
-                best_py = py
-            py += self._step
-        # Degenerate envelope (lo == hi, e.g. one make in the neighbourhood):
-        # fall back to that single value rather than returning None.
-        return float(best_py if best_py is not None else lo)
+        lo, scan_pys = self._scan(hoop_y, hoop_x)
+        return float(min(
+            scan_pys,
+            key=lambda py: abs(self._predict_landing(hoop_y, hoop_x, py) - hoop_x),
+            default=lo,
+        ))
 
 
 def fit_knn(
@@ -325,7 +342,7 @@ def fit_gp(
     return GpPredictor(points, gp)
 
 
-class TrajectoryGpPredictor:
+class TrajectoryGpPredictor(_TrajectoryPredictor):
     """Same shape as TrajectoryKnnPredictor but uses a 3D Gaussian
     Process for the (hoop_y, hoop_x, platform_y) -> ball_landing_x
     surface. Smoother fit than 3D KNN in sparse regions and exposes
@@ -346,31 +363,8 @@ class TrajectoryGpPredictor:
         envelope_k: int = 5,
         envelope_margin_px: float = 10.0,
     ):
-        self.points = points
-        self.makes = makes or []
+        super().__init__(points, makes, py_scan_step, envelope_k, envelope_margin_px)
         self._gp = gp
-        self._step = py_scan_step
-        self._envelope_k = envelope_k
-        self._envelope_margin = envelope_margin_px
-        pys = [p[2] for p in points]
-        self._py_lo = min(pys)
-        self._py_hi = max(pys)
-
-    @property
-    def n(self) -> int:
-        return len(self.points)
-
-    def _envelope(self, hoop_y: float, hoop_x: float) -> tuple[float, float]:
-        if not self.makes:
-            return self._py_lo, self._py_hi
-        nearest = sorted(
-            self.makes,
-            key=lambda m: (m[0] - hoop_y) ** 2 + (m[1] - hoop_x) ** 2,
-        )[: self._envelope_k]
-        pys = [m[2] for m in nearest]
-        lo = max(min(pys) - self._envelope_margin, self._py_lo)
-        hi = min(max(pys) + self._envelope_margin, self._py_hi)
-        return lo, hi
 
     def _predict_landing_batch(
         self, hoop_y: float, hoop_x: float, platform_ys: list[float]
@@ -404,12 +398,7 @@ class TrajectoryGpPredictor:
         at the chosen platform_y. Mirrors GpPredictor.predict_with_std's
         interface so callers can scale perturbation steps by predictor
         confidence regardless of which GP variant is fit."""
-        lo, hi = self._envelope(hoop_y, hoop_x)
-        scan_pys: list[float] = []
-        py = lo
-        while py <= hi + 1e-9:
-            scan_pys.append(py)
-            py += self._step
+        lo, scan_pys = self._scan(hoop_y, hoop_x)
         if not scan_pys:
             return float(lo), 0.0
         landings = self._predict_landing_batch(hoop_y, hoop_x, scan_pys)
@@ -453,7 +442,7 @@ def fit_trajectory_knn(
     )
 
 
-class TrajectoryRfPredictor:
+class TrajectoryRfPredictor(_TrajectoryPredictor):
     """Random-forest variant of the trajectory predictor family.
 
     Same external contract as TrajectoryKnnPredictor /
@@ -479,41 +468,13 @@ class TrajectoryRfPredictor:
         envelope_k: int = 5,
         envelope_margin_px: float = 10.0,
     ):
-        self.points = points
-        self.makes = makes or []
+        super().__init__(points, makes, py_scan_step, envelope_k, envelope_margin_px)
         self._rf = rf
-        self._step = py_scan_step
-        self._envelope_k = envelope_k
-        self._envelope_margin = envelope_margin_px
-        pys = [p[2] for p in points]
-        self._py_lo = min(pys)
-        self._py_hi = max(pys)
-
-    @property
-    def n(self) -> int:
-        return len(self.points)
-
-    def _envelope(self, hoop_y: float, hoop_x: float) -> tuple[float, float]:
-        if not self.makes:
-            return self._py_lo, self._py_hi
-        nearest = sorted(
-            self.makes,
-            key=lambda m: (m[0] - hoop_y) ** 2 + (m[1] - hoop_x) ** 2,
-        )[: self._envelope_k]
-        pys = [m[2] for m in nearest]
-        lo = max(min(pys) - self._envelope_margin, self._py_lo)
-        hi = min(max(pys) + self._envelope_margin, self._py_hi)
-        return lo, hi
 
     def predict(self, hoop_y: float, hoop_x: float) -> float:
         import numpy as np
 
-        lo, hi = self._envelope(hoop_y, hoop_x)
-        scan_pys: list[float] = []
-        py = lo
-        while py <= hi + 1e-9:
-            scan_pys.append(py)
-            py += self._step
+        lo, scan_pys = self._scan(hoop_y, hoop_x)
         if not scan_pys:
             return float(lo)
         X = np.array([[hoop_y, hoop_x, py] for py in scan_pys])

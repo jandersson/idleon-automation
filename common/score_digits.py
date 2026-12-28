@@ -22,19 +22,20 @@ The font is fixed per game but DIFFERS between minigames, so each bot keeps
 its own ``digit_templates/`` dir (``<digit>.png`` primary, ``<digit>_<tag>.png``
 background variants). An unreadable / not-yet-captured digit yields None for
 that sample — safe for max-tracking callers, which must never record a
-false-high. ``parse_pts`` is the pure text->int helper.
+false-high.
 
 Lifted from the catching bot's reader (catching/score.py) so fishing can reuse
 it; catching re-exports these names for back-compat.
 """
 from __future__ import annotations
 
-import re
 from pathlib import Path
 from typing import Callable
 
 import cv2
 import numpy as np
+
+from common.vision import to_gray
 
 from common.templates import masked_zncc_map
 
@@ -61,15 +62,6 @@ DIGIT_MATCH_THRESHOLD = 0.6
 # and swallows them. Zero any row whose foreground fraction exceeds this — a
 # real digit's row never fills the crop width.
 HLINE_ROW_FILL = 0.8
-
-
-def _to_gray(crop: np.ndarray) -> np.ndarray:
-    """Accept a gray, BGR, or BGRA crop; return single-channel gray."""
-    if crop.ndim == 2:
-        return crop
-    if crop.shape[2] == 4:
-        return cv2.cvtColor(crop, cv2.COLOR_BGRA2GRAY)
-    return cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
 
 
 def _strip_horizontal_lines(binary: np.ndarray) -> np.ndarray:
@@ -99,7 +91,7 @@ def _default_binarize(crop: np.ndarray) -> np.ndarray:
     """The shared default: Otsu-minority on the grayscale crop (what catching
     uses). Adapts to a uniform background but can BRIDGE the digits when the
     background carries its own dark lines — see ``binarize_white_fill``."""
-    return _binarize_glyph(_to_gray(crop))
+    return _binarize_glyph(to_gray(crop))
 
 
 # White-fill binarization (fishing's busy tan-dock background, #63). The score
@@ -233,15 +225,6 @@ def read_pts_from_crop(
     return int("".join(digits))
 
 
-def parse_pts(text: str | None) -> int | None:
-    """Leading integer of an "N PTS" readout ("1 PTS"->1, " 7 BEST "->7), or
-    None. Pure; reusable by any text-producing path (e.g. a tesseract fallback)."""
-    if not text:
-        return None
-    m = re.search(r"\d+", text)
-    return int(m.group()) if m else None
-
-
 def load_digit_templates(template_dir: Path) -> dict[int, list[np.ndarray]]:
     """Load native binary digit patches, keyed digit -> list of variants. A
     ``<digit>.png`` is the primary variant; ``<digit>_<tag>.png`` adds a
@@ -370,7 +353,7 @@ def read_pts_zncc(
     degraded frame); callers treat None as 'unknown', never 0."""
     if crop is None or crop.size == 0 or not glyph_templates:
         return None
-    gray = _to_gray(crop)
+    gray = to_gray(crop)
     dets: list[tuple[float, int, int, int, float]] = []  # (cx, x_left, x_right, digit, zncc)
     for digit, variants in glyph_templates.items():
         for glyph, mask in variants:

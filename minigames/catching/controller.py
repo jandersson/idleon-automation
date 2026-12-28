@@ -36,6 +36,7 @@ import json
 import math
 from dataclasses import asdict, dataclass
 from pathlib import Path
+from statistics import median
 
 
 # The detector's gap_top/gap_bottom is the ring's OUTER bounding box; the
@@ -253,7 +254,6 @@ CEILING_MARGIN_PX = 10.0  # over-dodge apex must stay below the crop top
 # and change) — every depth bound must leave this much room above the
 # lethal floor.
 LATENCY_FALL_PX = 34.0
-FLOOR_BELOW_PLAN_PX = 20.0  # emergency floor sits this far below the plan
 FLOOR_FRAC_CAP = 0.80       # ...but never deeper than this fraction
 # Callers must pass fly_vy=None for this long after any fired click: the
 # finite-difference velocity spans the ~160ms click stall (the flap's turn
@@ -584,12 +584,7 @@ def _solve3(aug: list[list[float]]) -> list[float] | None:
 
 
 def _median(xs: list[float]) -> float | None:
-    if not xs:
-        return None
-    s = sorted(xs)
-    n = len(s)
-    mid = n // 2
-    return s[mid] if n % 2 else 0.5 * (s[mid - 1] + s[mid])
+    return median(xs) if xs else None
 
 
 def fit_gravity(rows: list[dict], min_run: int = 4) -> float | None:

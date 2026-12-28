@@ -29,7 +29,6 @@ Run flow:
        the user slam-corners the mouse.
 """
 import argparse
-import os
 import sys
 import threading
 import time
@@ -43,6 +42,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 
 from common.capture import grab_region
 from common.input import check_failsafe, click as bot_click
+from common.options import env_flag
 from common.regions import get_region
 from common.session_log import session_log
 from common.git_info import current_code_commit
@@ -207,8 +207,7 @@ def run():
     args = parser.parse_args()
     # The GUI launches with no CLI args, so also honour the env var its
     # 'Save frames' toggle sets (same pattern as catching/fishing).
-    save_frames = args.save_frames or os.environ.get(
-        "MINING_SAVE_FRAMES", "").strip().lower() in ("1", "on", "true", "yes")
+    save_frames = args.save_frames or env_flag("MINING_SAVE_FRAMES")
     with session_log(LOGS_DIR) as log_path:
         print(f"Session log: {log_path}")
         # Own the DB connection here so it's closed in a finally even if

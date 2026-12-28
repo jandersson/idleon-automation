@@ -5,6 +5,9 @@ import pytest
 
 from common.templates import (
     ScaleLockMatcher,
+    TemplateCache,
+    banner_visible,
+    find_prompt,
     masked_match_confidence,
     masked_zncc_map,
     match_multiscale,
@@ -315,3 +318,52 @@ def test_masked_zncc_map_peaks_on_the_glyph_over_any_background():
 def test_masked_zncc_map_none_when_template_too_big():
     tmpl, mask, _ = _gray_glyph_with_border()
     assert masked_zncc_map(np.zeros((5, 5), np.uint8), tmpl, mask) is None
+
+
+# --- TemplateCache / find_prompt / banner_visible --------------------------
+
+def test_template_cache_picks_up_a_late_capture_then_keeps_it(tmp_path):
+    cache = TemplateCache()
+    path = tmp_path / "play_button.png"
+    assert cache.optional(path) is None
+    with pytest.raises(FileNotFoundError):
+        cache.required(path)
+
+    marker = _make_marker((20, 12))
+    cv2.imwrite(str(path), marker)
+    loaded = cache.optional(path)
+    assert np.array_equal(loaded, marker)
+    path.unlink()
+    assert cache.required(path) is loaded
+
+
+def test_template_cache_derives_once(tmp_path):
+    cache = TemplateCache()
+    calls = []
+
+    def make():
+        calls.append(1)
+        return np.zeros((2, 2), np.uint8)
+
+    first = cache.derived(tmp_path / "a.png", "half", make)
+    assert cache.derived(tmp_path / "a.png", "half", make) is first
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize("masked", [False, True])
+def test_find_prompt_returns_centre_of_a_bgra_frame(masked):
+    marker = _make_marker((30, 20))
+    frame = cv2.cvtColor(_make_image_with_marker((200, 150), marker, (60, 40)), cv2.COLOR_BGR2BGRA)
+    mask = np.full(marker.shape[:2], 255, np.uint8) if masked else None
+    assert find_prompt(frame, marker, 0.9, mask=mask) == (75, 50)
+    assert find_prompt(np.zeros_like(frame), marker, 0.9, mask=mask) is None
+    assert find_prompt(frame, None, 0.9) is None
+
+
+def test_banner_visible_reports_confidence_and_tolerates_no_template():
+    marker = _make_marker((30, 20))
+    frame = _make_image_with_marker((200, 150), marker, (60, 40))
+    visible, conf = banner_visible(frame, marker, 0.9)
+    assert visible and conf > 0.99
+    assert banner_visible(np.zeros_like(frame), marker, 0.9)[0] is False
+    assert banner_visible(frame, None, 0.9) == (False, 0.0)

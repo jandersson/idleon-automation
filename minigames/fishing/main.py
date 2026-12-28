@@ -33,7 +33,6 @@ model_nolead) to prove it before defaulting, since the catch radius is tight
 (#58). Open: warm-fish HSV verification + grey-mine detection (#63).
 """
 import argparse
-import os
 import random
 import sys
 import time
@@ -44,6 +43,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 
 from common.capture import grab_region
 from common.monitor import save_frame
+from common.options import env_flag
 from common.input import charge_and_release, click, random_delay, check_failsafe
 from common.session_log import session_log
 from common.window import get_bounds, WindowNotFoundError
@@ -471,8 +471,7 @@ def run():
              "debug landing detection (the launcher's toggle sets "
              "FISHING_SAVE_FRAMES).")
     args = parser.parse_args()
-    save_frames = args.save_frames or os.environ.get(
-        "FISHING_SAVE_FRAMES", "").strip().lower() in ("1", "on", "true", "yes")
+    save_frames = args.save_frames or env_flag("FISHING_SAVE_FRAMES")
     with session_log(LOGS_DIR) as log_path:
         print(f"Session log: {log_path}")
         session_started = datetime.now().isoformat(timespec="seconds")

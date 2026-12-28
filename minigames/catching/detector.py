@@ -26,9 +26,11 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from common.templates import match_multiscale_center, match_multiscale_zncc_center
+from common.templates import TemplateCache, find_prompt
+from common.vision import to_bgr
 
 ASSETS = Path(__file__).parent / "assets"
+_templates = TemplateCache()
 
 # "PLAY GAME" entry-prompt button (assets/play_button.png is the badge-free
 # "PLAY GAME" text — the count badge changes per play, so it's excluded). The
@@ -102,7 +104,7 @@ def classify_hoop_color(
     'which hoop to chase' policy; find_next_gap does not depend on it, so a
     provisional gold/lava range can't break threading."""
     top, bottom, left, right = gap
-    bgr = _to_bgr(frame)
+    bgr = to_bgr(frame)
     crop = bgr[max(0, top):bottom, max(0, left):right]
     if crop.size == 0:
         return ("orange", 1)
@@ -125,18 +127,12 @@ FLY_MIN_FILL = 0.35     # contourArea / bbox area — rejects sparse edge noise
 FLY_TEMPLATE_THRESHOLD = 0.6
 
 
-def _to_bgr(frame: np.ndarray) -> np.ndarray:
-    if frame.ndim == 3 and frame.shape[2] == 4:
-        return cv2.cvtColor(frame, cv2.COLOR_BGRA2BGR)
-    return frame
-
-
 def find_fly(frame: np.ndarray) -> tuple[int, int] | None:
     """Locate the fly as the densest small dark blob in `frame` (which
     main.py has already cropped to the play region, so the dark character
     below is excluded). Falls back to template-matching assets/fly.png.
     Returns the (x, y) centre or None."""
-    bgr = _to_bgr(frame)
+    bgr = to_bgr(frame)
     gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
     dark = (gray < FLY_DARK_V_MAX).astype(np.uint8) * 255
     contours, _ = cv2.findContours(dark, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
@@ -162,10 +158,7 @@ def find_fly(frame: np.ndarray) -> tuple[int, int] | None:
 
 
 def _find_fly_template(bgr: np.ndarray) -> tuple[int, int] | None:
-    fly_path = ASSETS / "fly.png"
-    if not fly_path.exists():
-        return None
-    template = cv2.imread(str(fly_path), cv2.IMREAD_COLOR)
+    template = _templates.optional(ASSETS / "fly.png")
     if template is None or bgr.shape[0] < template.shape[0] or bgr.shape[1] < template.shape[1]:
         return None
     result = cv2.matchTemplate(bgr, template, cv2.TM_CCOEFF_NORMED)
@@ -208,7 +201,7 @@ def find_avatar(box: np.ndarray) -> tuple[int, int] | None:
     strip at the player's fixed x (main.py does the anchoring). Tries the cyan
     body (desert horseshoe) first, then the dark-blob fly (original region).
     Returns the blob centre (x, y) in box coords, or None."""
-    bgr = _to_bgr(box)
+    bgr = to_bgr(box)
     hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
     cyan = _largest_blob_center(
         cv2.inRange(hsv, AVATAR_CYAN_LOWER, AVATAR_CYAN_UPPER), AVATAR_CYAN_MIN_AREA)
@@ -226,26 +219,11 @@ def find_play_button(frame: np.ndarray) -> tuple[int, int] | None:
     Background-invariant masked ZNCC (play_button_mask.png) is the primary
     path so the match holds up across world regions; falls back to the
     unmasked CCOEFF match when the mask file is absent."""
-    path = ASSETS / "play_button.png"
-    if not path.exists():
-        return None
-    template = cv2.imread(str(path), cv2.IMREAD_COLOR)
-    if template is None:
-        return None
-    bgr = _to_bgr(frame)
-    if bgr.shape[0] < template.shape[0] or bgr.shape[1] < template.shape[1]:
-        return None
-    mask_path = ASSETS / "play_button_mask.png"
-    mask = cv2.imread(str(mask_path), cv2.IMREAD_GRAYSCALE) if mask_path.exists() else None
-    if mask is not None:
-        center, conf, _ = match_multiscale_zncc_center(bgr, template, mask)
-        if center is None or conf < PLAY_BUTTON_MATCH_THRESHOLD:
-            return None
-        return center
-    center, val, _ = match_multiscale_center(bgr, template)
-    if center is None or val < PLAY_BUTTON_UNMASKED_FALLBACK_THRESHOLD:
-        return None
-    return center
+    template = _templates.optional(ASSETS / "play_button.png")
+    mask = _templates.optional(ASSETS / "play_button_mask.png", cv2.IMREAD_GRAYSCALE)
+    threshold = (PLAY_BUTTON_MATCH_THRESHOLD if mask is not None
+                 else PLAY_BUTTON_UNMASKED_FALLBACK_THRESHOLD)
+    return find_prompt(frame, template, threshold, mask)
 
 
 def find_next_gap(
@@ -268,7 +246,7 @@ def find_next_gap(
         return None
     fly_x, _fly_y = fly_pos
 
-    bgr = _to_bgr(frame)
+    bgr = to_bgr(frame)
     hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
     mask = _hoop_mask(hsv)
 

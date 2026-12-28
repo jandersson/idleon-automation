@@ -24,13 +24,11 @@ from common.score_digits import (
     _corr,
     _default_binarize,
     _strip_horizontal_lines,
-    _to_gray,
     binarize_white_fill,
     digit_components,
     load_digit_templates,
     make_pts_reader,
     match_digit,
-    parse_pts,
     read_pts_from_crop,
     save_digit_template,
 )
@@ -40,7 +38,7 @@ __all__ = [
     "DIGIT_MAX_WIDTH", "DIGIT_MIN_AREA", "DIGIT_MIN_HEIGHT", "DIGIT_MIN_WIDTH",
     "HLINE_ROW_FILL", "WHITE_FILL_S_MAX", "WHITE_FILL_V_MIN", "_binarize_glyph",
     "_canon", "_corr", "_default_binarize", "_strip_horizontal_lines",
-    "_to_gray", "binarize_white_fill", "digit_components",
-    "load_digit_templates", "make_pts_reader", "match_digit", "parse_pts",
+    "binarize_white_fill", "digit_components",
+    "load_digit_templates", "make_pts_reader", "match_digit",
     "read_pts_from_crop", "save_digit_template",
 ]

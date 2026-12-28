@@ -23,6 +23,7 @@ from common.capture import grab_region
 from common.input import click, random_delay, check_failsafe
 from common.monitor import make_shot_dir, save_frame, save_meta
 from common.regions import get_region
+from common.score_diff import capture_region_gray
 from common.session_log import session_log
 from common.git_info import current_code_commit
 from minigames.hoops.shot_log import open_db, log_shot, set_make, fetch_makes, fetch_clean_trajectories, fetch_vy_labeled, CLEAN_MAKE_TOLERANCE, MAX_BACK_DRIFT_PX
@@ -30,8 +31,7 @@ from common.predictor import fit_knn, fit_bivariate, fit_gp, fit_trajectory_knn,
 from common.auto_commit import commit_file_if_changed
 from minigames.hoops.review_nag import maybe_print_nag
 from common.ball_trajectory import analyse_shot_dir
-from common.score_ocr import read_score as _read_score_tesseract
-from common.score_template_ocr import make_score_reader
+from common.score_ocr import template_then_tesseract
 from common.window import get_bounds, WindowNotFoundError
 from minigames.hoops.detector import find_rim, find_platform, find_game_over, find_game_prompt, score_region, score_changed
 
@@ -40,20 +40,7 @@ LOGS_DIR = _HERE / "assets" / "logs"
 SHOT_DB_PATH = _HERE / "assets" / "shots.db"
 
 
-# Template-based score reader (replaces tesseract for the common case;
-# falls back when a digit isn't yet in the template library). Templates
-# bootstrap from past clean OCR reads via
-# scripts/bootstrap_digit_templates.py. Closes #15.
-_template_reader = make_score_reader(_HERE / "assets" / "digit_templates")
-
-
-def read_score(crop):
-    """Read the hoops score from a region crop. Template OCR first
-    (deterministic), tesseract fallback for digits not yet captured."""
-    val = _template_reader(crop)
-    if val is not None:
-        return val
-    return _read_score_tesseract(crop)
+read_score = template_then_tesseract(_HERE / "assets" / "digit_templates")
 
 WINDOW_TITLE = "Legends Of Idleon"
 POLL_INTERVAL = 0.005  # Tight loop: each find_platform call already takes
@@ -740,17 +727,7 @@ FLIGHT_POLL = 0.05
 
 
 def _capture_score_region(left: int, top: int, width: int, height: int):
-    region = get_region(_HERE, "score", width, height)
-    if region is None:
-        return None
-    frame = grab_region(left, top, width, height)
-    return score_region(
-        frame,
-        region["left"],
-        region["top"],
-        region["width"],
-        region["height"],
-    )
+    return capture_region_gray(_HERE, "score", left, top, width, height)
 
 
 def _capture_lives_region(left: int, top: int, width: int, height: int):

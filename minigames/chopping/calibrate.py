@@ -3,12 +3,12 @@ import time
 from pathlib import Path
 
 import cv2
-import numpy as np
 
 sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 
 from common.capture import grab_region
 from common.regions import get_region
+from common.vision import hsv_mask
 from common.window import get_bounds
 from minigames.chopping.detector import (
     GOLD_HSV,
@@ -21,10 +21,6 @@ from minigames.chopping.main import WINDOW_TITLE
 
 _HERE = Path(__file__).parent
 OUT_DIR = _HERE / "calibration"
-
-
-def _mask(hsv: np.ndarray, low, high) -> np.ndarray:
-    return cv2.inRange(hsv, np.array(low), np.array(high))
 
 
 def run():
@@ -62,22 +58,22 @@ def run():
         leaf_bgr = cv2.cvtColor(leaf_frame, cv2.COLOR_BGRA2BGR)
         leaf_hsv = cv2.cvtColor(leaf_bgr, cv2.COLOR_BGR2HSV)
         cv2.imwrite(str(OUT_DIR / "00_leaf_raw.png"), leaf_bgr)
-        leaf_mask = _mask(leaf_hsv, *LEAF_HSV)
+        leaf_mask = hsv_mask(leaf_hsv, *LEAF_HSV)
         cv2.imwrite(str(OUT_DIR / "mask_leaf.png"), leaf_mask)
         overlay = leaf_bgr.copy()
         overlay[leaf_mask == 0] = 0
         cv2.imwrite(str(OUT_DIR / "overlay_leaf.png"), overlay)
     else:
-        leaf_mask = _mask(bar_hsv, *LEAF_HSV)
+        leaf_mask = hsv_mask(bar_hsv, *LEAF_HSV)
         cv2.imwrite(str(OUT_DIR / "mask_leaf.png"), leaf_mask)
         overlay = bar_bgr.copy()
         overlay[leaf_mask == 0] = 0
         cv2.imwrite(str(OUT_DIR / "overlay_leaf.png"), overlay)
 
     masks = {
-        "green": _mask(bar_hsv, *GREEN_HSV),
-        "gold": _mask(bar_hsv, *GOLD_HSV),
-        "red": cv2.bitwise_or(_mask(bar_hsv, *RED_HSV_LOW), _mask(bar_hsv, *RED_HSV_HIGH)),
+        "green": hsv_mask(bar_hsv, *GREEN_HSV),
+        "gold": hsv_mask(bar_hsv, *GOLD_HSV),
+        "red": cv2.bitwise_or(hsv_mask(bar_hsv, *RED_HSV_LOW), hsv_mask(bar_hsv, *RED_HSV_HIGH)),
     }
     cv2.imwrite(str(OUT_DIR / "00_bar_raw.png"), bar_bgr)
     for name, mask in masks.items():

@@ -6,58 +6,17 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 
-from common.templates import ScaleLockMatcher, match_multiscale_center
+from common.templates import (
+    ScaleLockMatcher, TemplateCache, banner_visible, match_multiscale_center,
+)
 
 ASSETS = Path(__file__).parent / "assets"
 
-# Templates are immutable for the lifetime of a bot process (capture
-# tooling writes them between sessions), and the main loop calls the
-# detectors every tick — re-reading PNGs from disk each call was
-# measurable tick cost (same finding as darts, 0b6d2b1). Missing
-# optional templates are NOT cached so a capture taken mid-session is
-# picked up on the next poll.
-_TEMPLATE_CACHE: dict[str, np.ndarray] = {}
+_templates = TemplateCache()
 
 
 def _load(name: str) -> np.ndarray:
-    cached = _TEMPLATE_CACHE.get(name)
-    if cached is not None:
-        return cached
-    path = ASSETS / name
-    img = cv2.imread(str(path), cv2.IMREAD_COLOR)
-    if img is None:
-        raise FileNotFoundError(f"Template not found: {path}")
-    _TEMPLATE_CACHE[name] = img
-    return img
-
-
-def _match_in_region(
-    frame_bgr: np.ndarray,
-    template: np.ndarray,
-    x0: int,
-    y0: int,
-    x1: int,
-    y1: int,
-    threshold: float,
-) -> tuple[tuple[int, int] | None, float]:
-    """Template-match `template` within frame_bgr[y0:y1, x0:x1].
-
-    Returns (center_xy_in_full_frame, confidence) or (None, confidence).
-    """
-    crop = frame_bgr[y0:y1, x0:x1]
-    if crop.shape[0] < template.shape[0] or crop.shape[1] < template.shape[1]:
-        return None, 0.0
-
-    result = cv2.matchTemplate(crop, template, cv2.TM_CCOEFF_NORMED)
-    _, max_val, _, max_loc = cv2.minMaxLoc(result)
-
-    if max_val < threshold:
-        return None, max_val
-
-    th, tw = template.shape[:2]
-    cx = x0 + max_loc[0] + tw // 2
-    cy = y0 + max_loc[1] + th // 2
-    return (cx, cy), max_val
+    return _templates.required(ASSETS / name)
 
 
 def find_hoop(
@@ -167,7 +126,7 @@ def find_game_over(
     frame: np.ndarray, threshold: float = 0.7
 ) -> tuple[bool, float]:
     """Detect the end-of-trial 'Game over!' screen via multi-scale template match."""
-    return _find_top_text(frame, "game_over.png", threshold)
+    return banner_visible(frame, _templates.optional(ASSETS / "game_over.png"), threshold)
 
 
 def find_game_prompt(
@@ -179,19 +138,7 @@ def find_game_prompt(
     multi-scale matching peaks lower at off-tuned scales and a missed detection
     here causes a false-positive MAKE on the wake-up click.
     """
-    return _find_top_text(frame, "game_prompt.png", threshold)
-
-
-def _find_top_text(frame: np.ndarray, template_name: str, threshold: float) -> tuple[bool, float]:
-    template = _TEMPLATE_CACHE.get(template_name)
-    if template is None:
-        template = cv2.imread(str(ASSETS / template_name), cv2.IMREAD_COLOR)
-        if template is None:
-            return False, 0.0
-        _TEMPLATE_CACHE[template_name] = template
-    bgr = cv2.cvtColor(frame, cv2.COLOR_BGRA2BGR)
-    _, val, _scale = match_multiscale_center(bgr, template)
-    return val >= threshold, val
+    return banner_visible(frame, _templates.optional(ASSETS / "game_prompt.png"), threshold)
 
 
 # score_region / score_changed live in common.score_diff. Re-exported here so

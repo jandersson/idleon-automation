@@ -29,7 +29,6 @@ WARN = "#d8a24a"
 INFO = "#7fb6ff"        # informational labels (e.g. frame filenames)
 LOG_BG = "#101116"      # log pane / query editor (darkest surface)
 CANVAS_BG = "#1b1c23"   # image viewer backdrop
-CARD_BG = SURFACE       # stat cards
 HEADER_BG = "#1a1b22"   # top header bar
 
 # Per-bot accent colors — match the repo's GitHub label colors so the same
@@ -55,14 +54,12 @@ FONT_BOLD = ("Segoe UI", 10, "bold")
 FONT_HEAD = ("Segoe UI", 11, "bold")
 FONT_TITLE = ("Segoe UI Semibold", 13)
 MONO = ("Consolas", 9)
-MONO_SMALL = ("Consolas", 8)
 
 # --- Spacing rhythm ----------------------------------------------------------
 PAD_XS = 2
 PAD_S = 4
 PAD = 8
 PAD_L = 12
-PAD_XL = 16
 
 _HERE = Path(__file__).parent
 ICON_ICO = _HERE / "assets" / "idleon.ico"

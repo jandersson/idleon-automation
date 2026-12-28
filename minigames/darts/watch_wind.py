@@ -22,34 +22,13 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 
 from common.capture import grab_region
-from common.regions import get_region
+from common.options import argv_value
 from common.window import get_bounds, WindowNotFoundError
-from minigames.darts.main import WINDOW_TITLE
+from minigames.darts.main import WINDOW_TITLE, crop_wind
 
 _HERE = Path(__file__).parent
 OUT_DIR = _HERE / "assets" / "wind_samples"
 POLL_SECONDS = 1.0  # how often to check; wind changes between throws
-
-
-def _arg(name: str, default):
-    if name in sys.argv:
-        i = sys.argv.index(name) + 1
-        if i < len(sys.argv):
-            return type(default)(sys.argv[i])
-    return default
-
-
-def _crop_wind(frame_bgra, win_w: int, win_h: int) -> np.ndarray | None:
-    region = get_region(_HERE, "wind", win_w, win_h)
-    if region is None:
-        return None
-    bgr = cv2.cvtColor(frame_bgra, cv2.COLOR_BGRA2BGR)
-    h_img, w_img = bgr.shape[:2]
-    x0 = max(0, region["left"])
-    y0 = max(0, region["top"])
-    x1 = min(w_img, region["left"] + region["width"])
-    y1 = min(h_img, region["top"] + region["height"])
-    return bgr[y0:y1, x0:x1]
 
 
 def _diff(a: np.ndarray, b: np.ndarray) -> float:
@@ -61,7 +40,7 @@ def _diff(a: np.ndarray, b: np.ndarray) -> float:
 def run():
     OUT_DIR.mkdir(parents=True, exist_ok=True)
 
-    threshold = _arg("--threshold", 5.0)
+    threshold = argv_value("--threshold", 5.0)
     print(f"Watching wind region (Ctrl-C to stop). Dedup threshold={threshold}.")
     print(f"Saving distinct samples to {OUT_DIR}")
     print("Play normally — every distinct-looking wind state will be captured once.")
@@ -84,7 +63,7 @@ def run():
             time.sleep(2)
             continue
         frame = grab_region(left, top, width, height)
-        wind = _crop_wind(frame, width, height)
+        wind = crop_wind(frame)
         if wind is None:
             print("No 'wind' region in regions.json — pick it via darts-pick-wind-region.")
             time.sleep(2)

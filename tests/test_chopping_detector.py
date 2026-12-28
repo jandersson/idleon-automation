@@ -355,7 +355,6 @@ def test_find_play_button_matches_pasted_template():
     win[..., 3] = 255
     th, tw = tpl.shape[:2]
     win[150:150+th, 480:480+tw, :3] = tpl
-    D._play_button_template = None  # reset the lazy cache
     center = D.find_play_button(win)
     assert center is not None
     cx, cy = center
@@ -366,5 +365,4 @@ def test_find_play_button_none_on_blank_frame():
     import minigames.chopping.detector as D
     win = np.zeros((572, 960, 4), dtype=np.uint8)
     win[..., 3] = 255
-    D._play_button_template = None
     assert D.find_play_button(win) is None

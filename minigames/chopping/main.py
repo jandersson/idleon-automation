@@ -13,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 from common.capture import grab_region
 from common.input import click, random_delay, check_failsafe
 from common.monitor import save_frame
+from common.options import env_flag
 from common.regions import get_region
 from common.score_template_ocr import make_score_reader
 from common.session_log import session_log
@@ -124,8 +125,7 @@ PLAN_COMMIT_S = 0.08
 # environment). Until the bar appears the bot WAITS (retrying ~1/s)
 # instead of exiting — so it can be started before the round is opened.
 # Set CHOPPING_AUTOREGIONS=off to use regions.json as before.
-AUTO_REGIONS = os.environ.get(
-    "CHOPPING_AUTOREGIONS", "on").strip().lower() not in ("0", "off", "false", "no")
+AUTO_REGIONS = env_flag("CHOPPING_AUTOREGIONS", default=True)
 AUTO_LOCATE_EVERY_S = 1.0
 
 # Auto-start (2026-07-11, maintainer request): while waiting for the
@@ -138,8 +138,7 @@ AUTO_LOCATE_EVERY_S = 1.0
 # is allowed only after PLAY_RETRY_S without the bar appearing (a
 # missed click); the round ending returns to the prompt only after
 # the bot has exited, so a session can never chain rounds.
-AUTO_PLAY = os.environ.get(
-    "CHOPPING_AUTO_PLAY", "on").strip().lower() not in ("0", "off", "false", "no")
+AUTO_PLAY = env_flag("CHOPPING_AUTO_PLAY", default=True)
 PLAY_MAX_CLICKS = 2
 PLAY_RETRY_S = 8.0
 
@@ -427,8 +426,7 @@ def run():
     # parse_known_args so an import-and-call under pytest (or the GUI's
     # bare invocation) never trips over foreign argv.
     args, _ = parser.parse_known_args()
-    save_frames = args.save_frames or os.environ.get(
-        "CHOPPING_SAVE_FRAMES", "").strip().lower() in ("1", "on", "true", "yes")
+    save_frames = args.save_frames or env_flag("CHOPPING_SAVE_FRAMES")
     # Session counters mirrored out of _run_inner so an abnormal exit
     # (failsafe abort — how the user actually ends most runs) still
     # gets a summary; clean exits set summary_printed and print richer

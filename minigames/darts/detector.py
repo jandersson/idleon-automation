@@ -6,40 +6,17 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 
-from common.templates import ScaleLockMatcher, match_multiscale_center
+from common.templates import (
+    ScaleLockMatcher, TemplateCache, banner_visible, match_multiscale_center,
+)
 
 ASSETS = Path(__file__).parent / "assets"
 
-# Templates are immutable for the lifetime of a bot process (capture
-# tooling writes them between sessions), and the poll loop calls the
-# detectors every ~250ms — re-reading PNGs from disk each call was
-# measurable tick cost. Missing optional templates are NOT cached so a
-# capture taken mid-session is picked up on the next poll.
-_TEMPLATE_CACHE: dict[str, np.ndarray] = {}
+_templates = TemplateCache()
 
 
 def _load(name: str) -> np.ndarray:
-    cached = _TEMPLATE_CACHE.get(name)
-    if cached is not None:
-        return cached
-    path = ASSETS / name
-    img = cv2.imread(str(path), cv2.IMREAD_COLOR)
-    if img is None:
-        raise FileNotFoundError(f"Template not found: {path}")
-    _TEMPLATE_CACHE[name] = img
-    return img
-
-
-def _load_optional(name: str) -> np.ndarray | None:
-    """Like _load but returns None when the template hasn't been
-    captured yet, or exists but is unreadable (game_over.png,
-    celebration.png)."""
-    if name in _TEMPLATE_CACHE:
-        return _TEMPLATE_CACHE[name]
-    img = cv2.imread(str(ASSETS / name), cv2.IMREAD_COLOR)
-    if img is not None:
-        _TEMPLATE_CACHE[name] = img
-    return img
+    return _templates.required(ASSETS / name)
 
 
 def compute_dart_dy(
@@ -141,14 +118,7 @@ def find_celebration(
     size); validated 1.0 on the celebration frame vs ~0.34 floor on
     normal play. Returns (False, 0.0) when the template isn't captured.
     """
-    template = _load_optional("celebration.png")
-    if template is None:
-        return False, 0.0
-    bgr = cv2.cvtColor(frame, cv2.COLOR_BGRA2BGR)
-    center, val, _scale = match_multiscale_center(bgr, template)
-    if val < threshold:
-        return False, val
-    return True, val
+    return banner_visible(frame, _templates.optional(ASSETS / "celebration.png"), threshold)
 
 
 # Coarse-pass gate for the game-over cascade. Calibrated 2026-06-10
@@ -192,16 +162,15 @@ def find_game_over(
     game-over. The earlier 0.7 was leaving ~6px of headroom against
     false positives during normal play.
     """
-    template = _load_optional("game_over.png")
+    path = ASSETS / "game_over.png"
+    template = _templates.optional(path)
     if template is None:
         return False, 0.0
     bgr = cv2.cvtColor(frame, cv2.COLOR_BGRA2BGR)
     s = _GAME_OVER_COARSE_SCALE
     small = cv2.resize(bgr, None, fx=s, fy=s, interpolation=cv2.INTER_AREA)
-    small_t = _TEMPLATE_CACHE.get("game_over.png@coarse")
-    if small_t is None:
-        small_t = cv2.resize(template, None, fx=s, fy=s, interpolation=cv2.INTER_AREA)
-        _TEMPLATE_CACHE["game_over.png@coarse"] = small_t
+    small_t = _templates.derived(path, "coarse", lambda: cv2.resize(
+        template, None, fx=s, fy=s, interpolation=cv2.INTER_AREA))
     _, coarse_val, _scale = match_multiscale_center(small, small_t)
     if coarse_val < GAME_OVER_COARSE_GATE:
         return False, 0.0

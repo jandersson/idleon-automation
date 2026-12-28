@@ -4,9 +4,11 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from common.templates import match_multiscale_center
+from common.templates import TemplateCache, banner_visible, find_prompt
+from common.vision import hsv_mask
 
 ASSETS = Path(__file__).parent / "assets"
+_templates = TemplateCache()
 
 # OpenCV HSV: H in [0,179], S/V in [0,255]. Red wraps, so two ranges.
 #
@@ -23,10 +25,6 @@ GREEN_HSV = ((40, 80, 80), (80, 255, 255))         # bright zone-green
 GOLD_HSV = ((20, 120, 120), (35, 255, 255))
 RED_HSV_LOW = ((0, 120, 80), (10, 255, 255))
 RED_HSV_HIGH = ((170, 120, 80), (179, 255, 255))
-
-
-def _mask(hsv: np.ndarray, low, high) -> np.ndarray:
-    return cv2.inRange(hsv, np.array(low), np.array(high))
 
 
 def _column_has_color(mask: np.ndarray, x: int, min_pixels: int = 2) -> bool:
@@ -73,7 +71,7 @@ def _leaf_left_edge(mask: np.ndarray, min_pixels_per_col: int = 2) -> int | None
 def _red_columns(bar_frame: np.ndarray) -> np.ndarray:
     bar_bgr = cv2.cvtColor(bar_frame, cv2.COLOR_BGRA2BGR)
     bar_hsv = cv2.cvtColor(bar_bgr, cv2.COLOR_BGR2HSV)
-    red = cv2.bitwise_or(_mask(bar_hsv, *RED_HSV_LOW), _mask(bar_hsv, *RED_HSV_HIGH))
+    red = cv2.bitwise_or(hsv_mask(bar_hsv, *RED_HSV_LOW), hsv_mask(bar_hsv, *RED_HSV_HIGH))
     return np.where((red > 0).any(axis=0))[0]
 
 
@@ -120,7 +118,7 @@ def gold_distance_ahead(bar_frame: np.ndarray, x: int, direction: float) -> int 
     """
     bar_bgr = cv2.cvtColor(bar_frame, cv2.COLOR_BGRA2BGR)
     bar_hsv = cv2.cvtColor(bar_bgr, cv2.COLOR_BGR2HSV)
-    gold_cols = np.where((_mask(bar_hsv, *GOLD_HSV) > 0).any(axis=0))[0]
+    gold_cols = np.where((hsv_mask(bar_hsv, *GOLD_HSV) > 0).any(axis=0))[0]
     return _distance_ahead(gold_cols, x, direction)
 
 
@@ -227,7 +225,7 @@ def gold_window_ms(bar_frame: np.ndarray, v_max: float) -> int | None:
     """
     bar_bgr = cv2.cvtColor(bar_frame, cv2.COLOR_BGRA2BGR)
     bar_hsv = cv2.cvtColor(bar_bgr, cv2.COLOR_BGR2HSV)
-    gold_cols = np.where((_mask(bar_hsv, *GOLD_HSV) > 0).any(axis=0))[0]
+    gold_cols = np.where((hsv_mask(bar_hsv, *GOLD_HSV) > 0).any(axis=0))[0]
     if len(gold_cols) == 0:
         return None
     red_cols = _red_columns(bar_frame)
@@ -309,14 +307,14 @@ def analyze_bar(bar_frame: np.ndarray, leaf_frame: np.ndarray | None = None) -> 
         leaf_bgr = cv2.cvtColor(leaf_frame, cv2.COLOR_BGRA2BGR)
         leaf_source_hsv = cv2.cvtColor(leaf_bgr, cv2.COLOR_BGR2HSV)
 
-    leaf_mask = _mask(leaf_source_hsv, *LEAF_HSV)
+    leaf_mask = hsv_mask(leaf_source_hsv, *LEAF_HSV)
     leaf_x = _leaf_left_edge(leaf_mask)
     if leaf_x is None:
         return None, "none"
 
-    green = _mask(bar_hsv, *GREEN_HSV)
-    gold = _mask(bar_hsv, *GOLD_HSV)
-    red = cv2.bitwise_or(_mask(bar_hsv, *RED_HSV_LOW), _mask(bar_hsv, *RED_HSV_HIGH))
+    green = hsv_mask(bar_hsv, *GREEN_HSV)
+    gold = hsv_mask(bar_hsv, *GOLD_HSV)
+    red = cv2.bitwise_or(hsv_mask(bar_hsv, *RED_HSV_LOW), hsv_mask(bar_hsv, *RED_HSV_HIGH))
 
     # Check zones in priority order: gold > green > red.
     if _column_has_color(gold, leaf_x):
@@ -344,9 +342,9 @@ def zone_layout(bar_frame: np.ndarray, min_pixels_per_col: int = 2) -> str:
     def _cols(mask: np.ndarray) -> np.ndarray:
         return (mask > 0).sum(axis=0) >= min_pixels_per_col
 
-    red = _cols(cv2.bitwise_or(_mask(hsv, *RED_HSV_LOW), _mask(hsv, *RED_HSV_HIGH)))
-    green = _cols(_mask(hsv, *GREEN_HSV))
-    gold = _cols(_mask(hsv, *GOLD_HSV))
+    red = _cols(cv2.bitwise_or(hsv_mask(hsv, *RED_HSV_LOW), hsv_mask(hsv, *RED_HSV_HIGH)))
+    green = _cols(hsv_mask(hsv, *GREEN_HSV))
+    gold = _cols(hsv_mask(hsv, *GOLD_HSV))
 
     codes = np.full(red.shape, "n", dtype="<U1")
     codes[red] = "r"        # lowest priority first — later writes win
@@ -373,7 +371,6 @@ def zone_layout(bar_frame: np.ndarray, min_pixels_per_col: int = 2) -> str:
 # assets/play_button.png per the quartet convention.
 PLAY_BUTTON_MATCH_THRESHOLD = 0.80
 PLAY_BUTTON_SCALES = (0.5, 0.6, 0.75, 0.9, 1.0, 1.1, 1.25, 1.5)
-_play_button_template: np.ndarray | None = None  # lazy-loaded
 
 
 def find_play_button(frame: np.ndarray) -> tuple[int, int] | None:
@@ -381,22 +378,8 @@ def find_play_button(frame: np.ndarray) -> tuple[int, int] | None:
     multi-scale template matching. Returns (center_x, center_y) in
     frame coords, or None below PLAY_BUTTON_MATCH_THRESHOLD (or when
     the template asset is missing)."""
-    global _play_button_template
-    if _play_button_template is None:
-        path = ASSETS / "play_button.png"
-        if not path.exists():
-            return None
-        _play_button_template = cv2.imread(str(path), cv2.IMREAD_COLOR)
-        if _play_button_template is None:
-            return None
-    if frame.shape[2] == 4:
-        frame = cv2.cvtColor(frame, cv2.COLOR_BGRA2BGR)
-    center, val, _scale = match_multiscale_center(
-        frame, _play_button_template, scales=PLAY_BUTTON_SCALES,
-    )
-    if center is None or val < PLAY_BUTTON_MATCH_THRESHOLD:
-        return None
-    return center
+    return find_prompt(frame, _templates.optional(ASSETS / "play_button.png"),
+                       PLAY_BUTTON_MATCH_THRESHOLD, scales=PLAY_BUTTON_SCALES)
 
 
 def find_game_over(
@@ -406,15 +389,7 @@ def find_game_over(
     match. Returns (False, 0.0) if the template asset doesn't exist —
     capture it once via `chopping-pick-game-over`.
     """
-    path = ASSETS / "game_over.png"
-    if not path.exists():
-        return False, 0.0
-    bgr = cv2.cvtColor(frame, cv2.COLOR_BGRA2BGR)
-    template = cv2.imread(str(path), cv2.IMREAD_COLOR)
-    if template is None:
-        return False, 0.0
-    _, val, _scale = match_multiscale_center(bgr, template)
-    return val >= threshold, val
+    return banner_visible(frame, _templates.optional(ASSETS / "game_over.png"), threshold)
 
 
 # ---- Overlay auto-location (2026-07-11) -----------------------------
@@ -450,9 +425,9 @@ def find_bar_rect(window_frame: np.ndarray) -> tuple[int, int, int, int] | None:
     """
     bgr = cv2.cvtColor(window_frame, cv2.COLOR_BGRA2BGR)
     hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
-    green = _mask(hsv, *GREEN_HSV)
-    gold = _mask(hsv, *GOLD_HSV)
-    red = cv2.bitwise_or(_mask(hsv, *RED_HSV_LOW), _mask(hsv, *RED_HSV_HIGH))
+    green = hsv_mask(hsv, *GREEN_HSV)
+    gold = hsv_mask(hsv, *GOLD_HSV)
+    red = cv2.bitwise_or(hsv_mask(hsv, *RED_HSV_LOW), hsv_mask(hsv, *RED_HSV_HIGH))
     combined = cv2.bitwise_or(cv2.bitwise_or(green, gold), red)
 
     win_h, win_w = combined.shape
@@ -556,8 +531,8 @@ def bar_pixel_count(bar_frame: np.ndarray) -> int:
     the bar's presence IS the game state."""
     bgr = cv2.cvtColor(bar_frame, cv2.COLOR_BGRA2BGR)
     hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
-    green = _mask(hsv, *GREEN_HSV)
-    gold = _mask(hsv, *GOLD_HSV)
-    red = cv2.bitwise_or(_mask(hsv, *RED_HSV_LOW), _mask(hsv, *RED_HSV_HIGH))
+    green = hsv_mask(hsv, *GREEN_HSV)
+    gold = hsv_mask(hsv, *GOLD_HSV)
+    red = cv2.bitwise_or(hsv_mask(hsv, *RED_HSV_LOW), hsv_mask(hsv, *RED_HSV_HIGH))
     combined = cv2.bitwise_or(cv2.bitwise_or(green, gold), red)
     return int((combined > 0).sum())

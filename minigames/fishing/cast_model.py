@@ -38,6 +38,7 @@ relationship is pinned. See docs/fishing_minigame.md.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from statistics import median
 
 # Point value per fish kind (wiki Fishing Minigame). 0 = miss / mine-only.
 FISH_VALUE: dict[str, int] = {
@@ -100,19 +101,12 @@ def fit_cast_model(
               for cj, dj in pts[i + 1:] if cj != ci]
     if not slopes:
         return None  # all charges identical — no slope recoverable
-    slope = _median(slopes)
+    slope = median(slopes)
     if slope <= 0:
         return None
-    intercept = _median([d - slope * c for c, d in pts])
+    intercept = median([d - slope * c for c, d in pts])
     charges = [int(c) for c, _ in pts]
     return CastModel(slope, intercept, min(charges), max(charges), len(pts))
-
-
-def _median(xs: list[float]) -> float:
-    s = sorted(xs)
-    n = len(s)
-    mid = n // 2
-    return s[mid] if n % 2 else 0.5 * (s[mid - 1] + s[mid])
 
 
 def distance_for_charge(model: CastModel, charge: float) -> float:
@@ -219,7 +213,6 @@ def nearest_fish_target(fish: list[dict], origin_x: int) -> dict | None:
 # a heavy tail, so a lead with a few-px error budget can be NET-NEGATIVE. Promote
 # off the A/B only on a disjoint-CI make-rate win under matched velocity bins
 # (the #23/#38 discipline). Two safeguards earn their keep below.
-FLIGHT_S = 0.7              # lure flight (decision-anchor -> landing); constant first guess
 LEAD_TIME_FALLBACK_S = 1.3  # decision -> landing time (hold ~0.6 + flight ~0.7) until hold_ms is fit
 # Below this the apparent velocity is at the integer-centroid noise floor (a
 # ±1px jitter over ~0.12s aliases to ~±8px/s) or the fish is near a turn — either
@@ -262,7 +255,7 @@ def theil_sen_velocity(samples: list[tuple[float, float]],
     slopes = [(xj - xi) / (tj - ti)
               for i, (ti, xi) in enumerate(pts)
               for tj, xj in pts[i + 1:] if tj != ti]
-    return _median(slopes) if slopes else None
+    return median(slopes) if slopes else None
 
 
 def lead_fish_dist(target_dist_px: float, velocity_px_s: float | None,

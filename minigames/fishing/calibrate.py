@@ -20,10 +20,11 @@ import numpy as np
 
 from common.capture import grab_region
 from common.regions import get_region
+from common.vision import hsv_mask
 from common.window import get_bounds, WindowNotFoundError
 from minigames.fishing.detector import (
     FISH_HSV, MEGALODON_HSV_LOW, MEGALODON_HSV_HIGH,
-    MINE_RED_LOW, MINE_RED_HIGH, _to_hsv, _mask,
+    MINE_RED_LOW, MINE_RED_HIGH, _to_hsv,
 )
 from minigames.fishing.main import WINDOW_TITLE
 
@@ -60,12 +61,12 @@ def run():
 
     ranges = {name: (low, high) for name, (low, high) in FISH_HSV.items()}
     for name, (low, high) in ranges.items():
-        m = _mask(hsv, low, high)
+        m = hsv_mask(hsv, low, high)
         cv2.imwrite(str(OUT_DIR / f"{name}.png"), _overlay(bgr, m))
         print(f"  {name}: {int((m > 0).sum())} px")
-    meg = cv2.bitwise_or(_mask(hsv, *MEGALODON_HSV_LOW), _mask(hsv, *MEGALODON_HSV_HIGH))
+    meg = cv2.bitwise_or(hsv_mask(hsv, *MEGALODON_HSV_LOW), hsv_mask(hsv, *MEGALODON_HSV_HIGH))
     cv2.imwrite(str(OUT_DIR / "megalodon.png"), _overlay(bgr, meg))
-    mine = cv2.bitwise_or(_mask(hsv, *MINE_RED_LOW), _mask(hsv, *MINE_RED_HIGH))
+    mine = cv2.bitwise_or(hsv_mask(hsv, *MINE_RED_LOW), hsv_mask(hsv, *MINE_RED_HIGH))
     cv2.imwrite(str(OUT_DIR / "mine.png"), _overlay(bgr, mine))
     print(f"  megalodon: {int((meg > 0).sum())} px | mine(red spikes): {int((mine > 0).sum())} px")
     print(f"Wrote overlays to {OUT_DIR}. Tune FISH_HSV / MINE_RED_* in detector.py.")

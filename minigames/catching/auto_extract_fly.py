@@ -14,17 +14,13 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+sys.path.insert(0, str(Path(__file__).parent.parent.parent))
+
+from common.options import argv_value
+
 CAPTURES = Path(__file__).parent / "assets" / "captures"
 OUT = Path(__file__).parent / "assets" / "fly.png"
 PREVIEW = Path(__file__).parent / "assets" / "fly_preview.png"
-
-
-def _arg(name: str, default):
-    if name in sys.argv:
-        i = sys.argv.index(name) + 1
-        if i < len(sys.argv):
-            return type(default)(sys.argv[i])
-    return default
 
 
 def run():
@@ -33,9 +29,9 @@ def run():
         print(f"Need at least 3 captures in {CAPTURES}. Run catching-capture first.")
         return
 
-    motion_threshold = _arg("--motion-threshold", 25)
-    pad = _arg("--pad", 4)
-    target_idx = _arg("--frame", len(frames) // 2)
+    motion_threshold = argv_value("--motion-threshold", 25)
+    pad = argv_value("--pad", 4)
+    target_idx = argv_value("--frame", len(frames) // 2)
     if target_idx >= len(frames):
         target_idx = len(frames) // 2
 

@@ -31,6 +31,7 @@ import sqlite3
 import sys
 from datetime import datetime
 from pathlib import Path
+from statistics import median
 
 sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 
@@ -48,12 +49,6 @@ CROP_W = 520        # play-crop width; right-edge-clipped boxes excluded from ge
 def _f(row: dict, key: str) -> float | None:
     v = row.get(key)
     return None if v is None or v == "" else float(v)
-
-
-def _median(xs):
-    s = sorted(xs)
-    n = len(s)
-    return s[n // 2] if n % 2 else 0.5 * (s[n // 2 - 1] + s[n // 2])
 
 
 def _slope_fit(ts, xs):
@@ -137,7 +132,7 @@ def score_events(session: str | None, rows: list[dict]):
     if not flaps or not fired_ts:
         return []
     n = min(len(flaps), len(fired_ts))
-    off = _median([
+    off = median([
         datetime.fromisoformat(flaps[i]["clicked_at"]).timestamp() - fired_ts[i]
         for i in range(n)])
     events, prev = [], None
@@ -156,7 +151,7 @@ def extract_crossings(rows: list[dict]) -> list[dict]:
     fly_pts = [(t, y) for t, y in fly_pts if t is not None and y is not None]
     if not fly_pts:
         return []
-    fly_x = _median([_f(r, "fly_x") for r in rows
+    fly_x = median([_f(r, "fly_x") for r in rows
                      if _f(r, "fly_x") is not None])
     tmax = max(t for t, _ in fly_pts)
 
@@ -172,9 +167,9 @@ def extract_crossings(rows: list[dict]) -> list[dict]:
         a, b = _slope_fit([d[0] for d in fit_from], [d[1] for d in fit_from])
         if a is None or b is None or b > -35:
             continue  # stationary plateau / clutter, not a scrolling ring
-        w = _median([d[2] - d[1] for d in clean if d[2] is not None])
-        gt = _median([d[3] for d in clean])
-        gb = _median([d[4] for d in clean])
+        w = median([d[2] - d[1] for d in clean if d[2] is not None])
+        gt = median([d[3] for d in clean])
+        gb = median([d[4] for d in clean])
         hc = 0.5 * (gt + gb)
         tc = (fly_x - w / 2.0 - a) / b        # ring centre reaches fly_x
         t_enter = (fly_x - w - a) / b         # ring right edge reaches fly

@@ -23,6 +23,8 @@ import sys
 import cv2
 import numpy as np
 
+from common.score_template_ocr import make_score_reader
+
 try:
     import pytesseract
     from pytesseract import TesseractNotFoundError
@@ -196,3 +198,17 @@ def read_leading_int(crop_gray: np.ndarray, scale: int = 6) -> int | None:
     if count < 2:
         return None
     return most_common
+
+
+def template_then_tesseract(template_dir):
+    """Build a `read(crop) -> int | None` that tries exact digit templates
+    first (deterministic, no false reads) and asks tesseract only when a digit
+    isn't in the template library yet. Templates bootstrap from past clean OCR
+    reads via scripts/bootstrap_digit_templates.py (#15, #27)."""
+    template_reader = make_score_reader(template_dir)
+
+    def read(crop):
+        val = template_reader(crop)
+        return val if val is not None else read_score(crop)
+
+    return read

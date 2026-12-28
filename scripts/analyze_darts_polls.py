@@ -15,16 +15,12 @@ import sqlite3
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).parent.parent))
+
+from common.options import argv_value
+
 ROOT = Path(__file__).parent.parent
 DB_PATH = ROOT / "minigames" / "darts" / "assets" / "darts.db"
-
-
-def _arg(name: str, default):
-    if name in sys.argv:
-        i = sys.argv.index(name) + 1
-        if i < len(sys.argv):
-            return type(default)(sys.argv[i])
-    return default
 
 
 def main() -> None:
@@ -34,7 +30,7 @@ def main() -> None:
 
     conn = sqlite3.connect(str(DB_PATH))
 
-    session = _arg("--session", "")
+    session = argv_value("--session", "")
     if not session:
         row = conn.execute(
             "SELECT MAX(session_started) FROM throws WHERE session_started IS NOT NULL"
@@ -43,7 +39,7 @@ def main() -> None:
         if session is None:
             print("No throws in DB.", file=sys.stderr)
             sys.exit(1)
-    before_polls = _arg("--before", 12)
+    before_polls = argv_value("--before", 12)
 
     print(f"Session: {session}")
     print(f"Showing {before_polls} polls before each fire")

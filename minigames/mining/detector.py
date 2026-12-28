@@ -44,10 +44,11 @@ from typing import Optional, Tuple
 import cv2
 import numpy as np
 
-from common.templates import match_multiscale_center, match_multiscale_masked
+from common.templates import TemplateCache, find_prompt, match_multiscale_masked
 from common.score_template_ocr import make_score_reader
 
 _HERE = Path(__file__).parent
+_templates = TemplateCache()
 
 # Score readout: the "N PTS" counter sits just BELOW-LEFT of the plank
 # ("N PTS" on the left, "N BEST" on the right). It's plank-relative
@@ -153,7 +154,6 @@ CART_TRACK_X_MARGIN = 50       # px half-width of the prior-anchored column
 # accommodates the changing digit.
 PLAY_BUTTON_MATCH_THRESHOLD = 0.65
 PLAY_BUTTON_SCALES = (0.5, 0.6, 0.75, 0.9, 1.0, 1.1, 1.25, 1.5)
-_play_button_template: Optional[np.ndarray] = None  # lazy-loaded
 
 # Plank-surface signature (HSV): tan/wood — H in [5,20], S>=80, V>=120.
 PLANK_H_LO, PLANK_H_HI = 5, 20
@@ -253,26 +253,8 @@ def find_play_button(frame) -> Optional[Tuple[int, int]]:
     position, etc.) where the saved regions.json fractions wouldn't apply
     — the button's screen position depends on where the player character
     stands in the world."""
-    if frame.shape[2] == 4:
-        frame = cv2.cvtColor(frame, cv2.COLOR_BGRA2BGR)
-    template = _load_play_button_template()
-    if template is None:
-        return None
-    center, val, _ = match_multiscale_center(
-        frame, template, scales=PLAY_BUTTON_SCALES,
-    )
-    if center is None or val < PLAY_BUTTON_MATCH_THRESHOLD:
-        return None
-    return center
-
-
-def _load_play_button_template() -> Optional[np.ndarray]:
-    global _play_button_template
-    if _play_button_template is None:
-        p = _HERE / "assets" / "play_button.png"
-        if p.exists():
-            _play_button_template = cv2.imread(str(p))
-    return _play_button_template
+    return find_prompt(frame, _templates.optional(_HERE / "assets" / "play_button.png"),
+                       PLAY_BUTTON_MATCH_THRESHOLD, scales=PLAY_BUTTON_SCALES)
 
 
 def pts_score_region(

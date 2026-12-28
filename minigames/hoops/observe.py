@@ -19,8 +19,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 
 from common.capture import grab_region
 from common.observer import ObserverConfig, run_observer
-from common.regions import get_region
-from common.score_diff import score_region
+from common.score_diff import capture_region_gray
 from common.score_ocr import read_score
 from common.session_log import session_log
 from common.git_info import current_code_commit
@@ -35,14 +34,7 @@ _HERE = Path(__file__).parent
 
 
 def _capture_score_region(left: int, top: int, width: int, height: int):
-    region = get_region(_HERE, "score", width, height)
-    if region is None:
-        return None
-    frame = grab_region(left, top, width, height)
-    return score_region(
-        frame, region["left"], region["top"],
-        region["width"], region["height"],
-    )
+    return capture_region_gray(_HERE, "score", left, top, width, height)
 
 
 def run():

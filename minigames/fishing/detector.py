@@ -21,10 +21,13 @@ import cv2
 import numpy as np
 
 from common.templates import (
-    match_multiscale_center, match_multiscale_zncc_center, masked_match_confidence,
+    TemplateCache, banner_visible, find_prompt, masked_match_confidence,
+    match_multiscale_center,
 )
+from common.vision import hsv_mask
 
 ASSETS = Path(__file__).parent / "assets"
+_templates = TemplateCache()
 
 # OpenCV HSV: H in [0,179], S/V in [0,255]. Red wraps -> two ranges.
 # Calibrated 2026-06-17 from the wiki minigame sprites (MGgreenfish/yellow/
@@ -141,10 +144,6 @@ def _to_hsv(frame: np.ndarray) -> np.ndarray:
     return cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
 
 
-def _mask(hsv: np.ndarray, low, high) -> np.ndarray:
-    return cv2.inRange(hsv, np.array(low), np.array(high))
-
-
 def _blob_centroids(mask: np.ndarray, min_area: int = MIN_BLOB_AREA,
                     aspect_range: tuple[float, float] | None = None,
                     min_fill: float = 0.0) -> list[tuple[int, int]]:
@@ -191,7 +190,7 @@ def find_cast_bar(frame: np.ndarray) -> tuple[int, int, int, int] | None:
     BAR_MIN_WIDTH (a left-clip would cut off the origin/charge/score anchor)."""
     hsv = _to_hsv(frame)
     win_w = frame.shape[1]
-    mask = _mask(hsv, *BAR_HSV)
+    mask = hsv_mask(hsv, *BAR_HSV)
     # bridge the gaps the fish/mines punch in the strip so it stays one contour
     mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((3, 25), np.uint8))
     contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
@@ -251,11 +250,11 @@ def find_fish(frame: np.ndarray, min_area: int = FISH_MIN_AREA,
         # biome-dependent fish path; it goes away when a whale sprite is captured.
         if kind in SPRITE_KINDS:
             continue
-        mask = _restrict(_mask(hsv, low, high), bar)
+        mask = _restrict(hsv_mask(hsv, low, high), bar)
         for x, y in _blob_centroids(mask, min_area, FISH_ASPECT_RANGE, FISH_MIN_FILL):
             fish.append({"x": x, "y": y, "kind": kind})
     if include_megalodon:
-        meg = cv2.bitwise_or(_mask(hsv, *MEGALODON_HSV_LOW), _mask(hsv, *MEGALODON_HSV_HIGH))
+        meg = cv2.bitwise_or(hsv_mask(hsv, *MEGALODON_HSV_LOW), hsv_mask(hsv, *MEGALODON_HSV_HIGH))
         for x, y in _blob_centroids(_restrict(meg, bar), min_area,
                                     FISH_ASPECT_RANGE, FISH_MIN_FILL):
             if _in_a_mine(x, y, mines):
@@ -295,7 +294,7 @@ def find_mines(frame: np.ndarray,
     Mines never end the game if you land on a fish (wiki), but a mine-only spot
     does — so the bot avoids casting where only a mine sits."""
     hsv = _to_hsv(frame)
-    red = cv2.bitwise_or(_mask(hsv, *MINE_RED_LOW), _mask(hsv, *MINE_RED_HIGH))
+    red = cv2.bitwise_or(hsv_mask(hsv, *MINE_RED_LOW), hsv_mask(hsv, *MINE_RED_HIGH))
     red = _restrict(red, bar)
     # bridge the gaps between the spikes so the ball is one contour
     red = cv2.morphologyEx(red, cv2.MORPH_CLOSE, np.ones((7, 7), np.uint8))
@@ -323,28 +322,14 @@ def _in_a_mine(x: int, y: int, mines: list[dict], pad: int = 5) -> bool:
     return False
 
 
-def kind_at(frame: np.ndarray, x: int, y: int, radius: int = 12) -> str | None:
-    """The fish kind whose blob is closest to (x, y) within `radius` px, or
-    None. Used post-cast to classify what the lure landed on (-> points)."""
-    best: tuple[float, str] | None = None
-    for f in find_fish(frame):
-        d = ((f["x"] - x) ** 2 + (f["y"] - y) ** 2) ** 0.5
-        if d <= radius and (best is None or d < best[0]):
-            best = (d, f["kind"])
-    return best[1] if best else None
-
-
 def find_lure(frame: np.ndarray, threshold: float = 0.7) -> tuple[int, int] | None:
     """Locate the lure (MGlure) via template match — where the cast landed.
     None until assets/lure.png is captured (fishing-capture). Placeholder:
     landing detection needs this template before outcomes can be logged."""
-    path = ASSETS / "lure.png"
-    if not path.exists():
-        return None
-    bgr = cv2.cvtColor(frame, cv2.COLOR_BGRA2BGR)
-    template = cv2.imread(str(path), cv2.IMREAD_COLOR)
+    template = _templates.optional(ASSETS / "lure.png")
     if template is None:
         return None
+    bgr = cv2.cvtColor(frame, cv2.COLOR_BGRA2BGR)
     (cx, cy), val, _scale = match_multiscale_center(bgr, template)
     return (cx, cy) if val >= threshold else None
 
@@ -502,7 +487,7 @@ def find_charge_level(frame: np.ndarray) -> int:
     position happened to put it in-crop (#58). Kept for that post-release read /
     back-compat; the closed-loop cast uses find_charge_fill."""
     hsv = _to_hsv(frame[:, :CHARGE_BAR_X_MAX])
-    red = cv2.bitwise_or(_mask(hsv, *CHARGE_RED_LOW), _mask(hsv, *CHARGE_RED_HIGH))
+    red = cv2.bitwise_or(hsv_mask(hsv, *CHARGE_RED_LOW), hsv_mask(hsv, *CHARGE_RED_HIGH))
     return int(np.count_nonzero((red > 0).any(axis=1)))   # rows with any red = fill height
 
 
@@ -536,7 +521,7 @@ def find_charge_fill(full_frame: np.ndarray,
     if x1 <= x0 or y1 <= y0:
         return 0
     hsv = _to_hsv(full_frame[y0:y1, x0:x1])
-    red = cv2.bitwise_or(_mask(hsv, *CHARGE_RED_LOW), _mask(hsv, *CHARGE_RED_HIGH))
+    red = cv2.bitwise_or(hsv_mask(hsv, *CHARGE_RED_LOW), hsv_mask(hsv, *CHARGE_RED_HIGH))
     return int(np.count_nonzero((red > 0).any(axis=1)))   # rows with red = fill height
 
 
@@ -545,26 +530,11 @@ def find_play_button(frame: np.ndarray) -> tuple[int, int] | None:
     Search the FULL window — the prompt is anchored above the player, not in
     the cast-bar play region. Masked ZNCC (play_button_mask.png) is the primary
     path for background invariance; unmasked CCOEFF is the fallback."""
-    path = ASSETS / "play_button.png"
-    if not path.exists():
-        return None
-    template = cv2.imread(str(path), cv2.IMREAD_COLOR)
-    if template is None:
-        return None
-    bgr = cv2.cvtColor(frame, cv2.COLOR_BGRA2BGR)
-    if bgr.shape[0] < template.shape[0] or bgr.shape[1] < template.shape[1]:
-        return None
-    mask_path = ASSETS / "play_button_mask.png"
-    mask = cv2.imread(str(mask_path), cv2.IMREAD_GRAYSCALE) if mask_path.exists() else None
-    if mask is not None:
-        center, conf, _ = match_multiscale_zncc_center(bgr, template, mask)
-        if center is None or conf < PLAY_BUTTON_MATCH_THRESHOLD:
-            return None
-        return center
-    center, val, _ = match_multiscale_center(bgr, template)
-    if center is None or val < PLAY_BUTTON_UNMASKED_FALLBACK_THRESHOLD:
-        return None
-    return center
+    template = _templates.optional(ASSETS / "play_button.png")
+    mask = _templates.optional(ASSETS / "play_button_mask.png", cv2.IMREAD_GRAYSCALE)
+    threshold = (PLAY_BUTTON_MATCH_THRESHOLD if mask is not None
+                 else PLAY_BUTTON_UNMASKED_FALLBACK_THRESHOLD)
+    return find_prompt(frame, template, threshold, mask)
 
 
 def find_game_over(frame: np.ndarray, threshold: float = 0.7) -> tuple[bool, float]:
@@ -572,15 +542,7 @@ def find_game_over(frame: np.ndarray, threshold: float = 0.7) -> tuple[bool, flo
     until assets/game_over.png is captured. Whether a mine-landing ends the
     game is unconfirmed (wiki is ambiguous) — see docs/fishing_minigame.md;
     the no-fish timeout in main is the fallback bail."""
-    path = ASSETS / "game_over.png"
-    if not path.exists():
-        return False, 0.0
-    bgr = cv2.cvtColor(frame, cv2.COLOR_BGRA2BGR)
-    template = cv2.imread(str(path), cv2.IMREAD_COLOR)
-    if template is None:
-        return False, 0.0
-    _, val, _scale = match_multiscale_center(bgr, template)
-    return val >= threshold, val
+    return banner_visible(frame, _templates.optional(ASSETS / "game_over.png"), threshold)
 
 
 def scene_fish_count(frame: np.ndarray) -> int:

@@ -4,10 +4,84 @@ cv2.matchTemplate isn't scale-invariant: a template captured at one window
 resolution won't match the same sprite when the window is resized. These
 helpers try several scales and return the best match across all of them.
 """
+from pathlib import Path
+
 import cv2
 import numpy as np
 
+from common.vision import to_bgr
+
 DEFAULT_SCALES = (0.6, 0.75, 0.9, 1.0, 1.1, 1.25, 1.5)
+
+
+class TemplateCache:
+    """Templates by path, read from disk once.
+
+    Templates are immutable for the lifetime of a bot process (capture tooling
+    writes them between sessions) and the detectors run every poll, so
+    re-reading the PNGs each call was measurable tick cost (0b6d2b1). A missing
+    template is NOT cached, so a capture taken mid-session is picked up on the
+    next poll.
+    """
+
+    def __init__(self) -> None:
+        self._images: dict[tuple, np.ndarray] = {}
+
+    def optional(self, path: Path, flags: int = cv2.IMREAD_COLOR) -> np.ndarray | None:
+        """The template, or None while it hasn't been captured (or is unreadable)."""
+        key = (str(path), flags)
+        img = self._images.get(key)
+        if img is None and Path(path).exists():
+            img = cv2.imread(str(path), flags)
+            if img is not None:
+                self._images[key] = img
+        return img
+
+    def required(self, path: Path) -> np.ndarray:
+        img = self.optional(path)
+        if img is None:
+            raise FileNotFoundError(f"Template not found: {path}")
+        return img
+
+    def derived(self, path: Path, name: str, make) -> np.ndarray:
+        """A cached image computed from a template, e.g. a downscaled copy."""
+        key = (str(path), name)
+        if key not in self._images:
+            self._images[key] = make()
+        return self._images[key]
+
+
+def _best_over_scales(image, template, region, scales, correlate):
+    """Shared scale sweep: crop to `region`, correlate at each scale, keep the
+    best. `correlate(crop, scaled_template, (w, h), interp)` -> result map."""
+    x0 = y0 = 0
+    crop = image
+    if region is not None:
+        x0, y0, x1, y1 = region
+        x0 = max(0, x0)
+        y0 = max(0, y0)
+        x1 = min(image.shape[1], x1)
+        y1 = min(image.shape[0], y1)
+        if x1 <= x0 or y1 <= y0:
+            return None, 0.0, 1.0
+        crop = image[y0:y1, x0:x1]
+
+    best_val = -1.0
+    best_loc: tuple[int, int] | None = None
+    best_scale = 1.0
+    for scale in scales:
+        size = (max(1, int(round(template.shape[1] * scale))),
+                max(1, int(round(template.shape[0] * scale))))
+        if size[0] > crop.shape[1] or size[1] > crop.shape[0]:
+            continue
+        interp = cv2.INTER_AREA if scale < 1 else cv2.INTER_CUBIC
+        scaled = cv2.resize(template, size, interpolation=interp)
+        _, max_val, _, max_loc = cv2.minMaxLoc(correlate(crop, scaled, size, interp))
+        if max_val > best_val:
+            best_val = max_val
+            best_loc = (x0 + max_loc[0], y0 + max_loc[1])
+            best_scale = scale
+    return best_loc, max(best_val, 0.0), best_scale
 
 
 def match_multiscale(
@@ -29,37 +103,10 @@ def match_multiscale(
         system (not the cropped region). Returns (None, max_val, best_scale)
         if no scale fit (template too big for image at any scale).
     """
-    if region is not None:
-        x0, y0, x1, y1 = region
-        x0 = max(0, x0)
-        y0 = max(0, y0)
-        x1 = min(image.shape[1], x1)
-        y1 = min(image.shape[0], y1)
-        if x1 <= x0 or y1 <= y0:
-            return None, 0.0, 1.0
-        crop = image[y0:y1, x0:x1]
-    else:
-        x0, y0 = 0, 0
-        crop = image
+    def correlate(crop, scaled, _size, _interp):
+        return cv2.matchTemplate(crop, scaled, cv2.TM_CCOEFF_NORMED)
 
-    best_val = -1.0
-    best_loc: tuple[int, int] | None = None
-    best_scale = 1.0
-
-    for scale in scales:
-        new_w = max(1, int(round(template.shape[1] * scale)))
-        new_h = max(1, int(round(template.shape[0] * scale)))
-        if new_w > crop.shape[1] or new_h > crop.shape[0]:
-            continue
-        scaled = cv2.resize(template, (new_w, new_h), interpolation=cv2.INTER_AREA if scale < 1 else cv2.INTER_CUBIC)
-        result = cv2.matchTemplate(crop, scaled, cv2.TM_CCOEFF_NORMED)
-        _, max_val, _, max_loc = cv2.minMaxLoc(result)
-        if max_val > best_val:
-            best_val = max_val
-            best_loc = (x0 + max_loc[0], y0 + max_loc[1])
-            best_scale = scale
-
-    return best_loc, max(best_val, 0.0), best_scale
+    return _best_over_scales(image, template, region, scales, correlate)
 
 
 def match_multiscale_center(
@@ -102,40 +149,13 @@ def match_multiscale_masked(
     by the masked-patch norm, which is 0 over a flat region) are treated as
     no-match so they never win.
     """
-    if region is not None:
-        x0, y0, x1, y1 = region
-        x0 = max(0, x0)
-        y0 = max(0, y0)
-        x1 = min(image.shape[1], x1)
-        y1 = min(image.shape[0], y1)
-        if x1 <= x0 or y1 <= y0:
-            return None, 0.0, 1.0
-        crop = image[y0:y1, x0:x1]
-    else:
-        x0, y0 = 0, 0
-        crop = image
-
-    best_val = -1.0
-    best_loc: tuple[int, int] | None = None
-    best_scale = 1.0
-
-    for scale in scales:
-        new_w = max(1, int(round(template.shape[1] * scale)))
-        new_h = max(1, int(round(template.shape[0] * scale)))
-        if new_w > crop.shape[1] or new_h > crop.shape[0]:
-            continue
-        interp = cv2.INTER_AREA if scale < 1 else cv2.INTER_CUBIC
-        scaled = cv2.resize(template, (new_w, new_h), interpolation=interp)
-        scaled_mask = cv2.resize(mask, (new_w, new_h), interpolation=interp)
+    def correlate(crop, scaled, size, interp):
+        scaled_mask = cv2.resize(mask, size, interpolation=interp)
         result = cv2.matchTemplate(crop, scaled, cv2.TM_CCORR_NORMED, mask=scaled_mask)
         result[~np.isfinite(result)] = -1.0
-        _, max_val, _, max_loc = cv2.minMaxLoc(result)
-        if max_val > best_val:
-            best_val = max_val
-            best_loc = (x0 + max_loc[0], y0 + max_loc[1])
-            best_scale = scale
+        return result
 
-    return best_loc, max(best_val, 0.0), best_scale
+    return _best_over_scales(image, template, region, scales, correlate)
 
 
 def masked_match_confidence(
@@ -257,6 +277,39 @@ def match_multiscale_zncc_center(
     th = int(round(template.shape[0] * scale))
     tw = int(round(template.shape[1] * scale))
     return (top_left[0] + tw // 2, top_left[1] + th // 2), conf, scale
+
+
+def banner_visible(
+    frame: np.ndarray, template: np.ndarray | None, threshold: float,
+) -> tuple[bool, float]:
+    """Is a fixed banner (game over, start prompt text) on screen? Returns
+    (visible, confidence); (False, 0.0) while the template isn't captured."""
+    if template is None:
+        return False, 0.0
+    _, val, _ = match_multiscale_center(to_bgr(frame), template)
+    return val >= threshold, val
+
+
+def find_prompt(
+    frame: np.ndarray,
+    template: np.ndarray | None,
+    threshold: float,
+    mask: np.ndarray | None = None,
+    scales: tuple[float, ...] = DEFAULT_SCALES,
+) -> tuple[int, int] | None:
+    """Centre of the PLAY GAME prompt in a full-window frame, or None. The
+    prompt is anchored to the player, so it has to be searched for every time.
+
+    With `mask` the score is background-invariant masked ZNCC, which holds up
+    across world regions; without it, plain CCOEFF."""
+    if template is None:
+        return None
+    bgr = to_bgr(frame)
+    if mask is not None:
+        center, conf, _ = match_multiscale_zncc_center(bgr, template, mask, scales=scales)
+    else:
+        center, conf, _ = match_multiscale_center(bgr, template, scales=scales)
+    return center if center is not None and conf >= threshold else None
 
 
 class ScaleLockMatcher:

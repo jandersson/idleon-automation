@@ -12,10 +12,10 @@ from common.capture import grab_region
 from common.input import click, check_failsafe, press_key
 from common.monitor import make_shot_dir, save_frame, save_meta
 from common.regions import get_region
+from common.score_diff import capture_region_gray
 from common.session_log import session_log
 from common.window import get_bounds, WindowNotFoundError
-from common.score_ocr import read_score as _read_score_tesseract
-from common.score_template_ocr import make_score_reader
+from common.score_ocr import template_then_tesseract
 from common.dart_trajectory import analyse_throw_dir
 from common.git_info import current_code_commit
 from common.auto_commit import commit_file_if_changed
@@ -46,23 +46,7 @@ REPO_ROOT = _HERE.parent.parent
 WINDOW_TITLE = "Legends Of Idleon"
 POLL_INTERVAL = 0.02
 
-# Template-based score reader (replaces tesseract). Templates live in
-# assets/digit_templates/ and are bootstrapped from past clean OCR reads
-# via scripts/bootstrap_digit_templates.py. Falls back to tesseract when
-# the template reader returns None (missing digit template → don't lose
-# what tesseract could have caught even if imperfect). Closes the read-
-# side gap from #27.
-_template_reader = make_score_reader(_HERE / "assets" / "digit_templates")
-
-
-def read_score(crop):
-    """Read the darts score from a region crop. Tries template OCR first
-    (deterministic, no false 195/-4 reads); falls back to tesseract when
-    a digit isn't in the template library yet."""
-    val = _template_reader(crop)
-    if val is not None:
-        return val
-    return _read_score_tesseract(crop)
+read_score = template_then_tesseract(_HERE / "assets" / "digit_templates")
 
 # Template-match confidence threshold for the release pose. The hand sweeps
 # through other angles where the template matches weakly; threshold gates
@@ -396,7 +380,8 @@ def _pick_best_score_after(
     return None, None
 
 
-def _crop_wind(frame_bgra) -> np.ndarray | None:
+def crop_wind(frame_bgra) -> np.ndarray | None:
+    """BGR crop of the picked wind region, or None when it isn't picked."""
     bgr = cv2.cvtColor(frame_bgra, cv2.COLOR_BGRA2BGR)
     h_img, w_img = bgr.shape[:2]
     region = get_region(_HERE, "wind", w_img, h_img)
@@ -484,17 +469,7 @@ def _save_monitor_throw(
 
 
 def _capture_score(left: int, top: int, width: int, height: int):
-    region = get_region(_HERE, "score", width, height)
-    if region is None:
-        return None
-    frame = grab_region(left, top, width, height)
-    return score_region(
-        frame,
-        region["left"],
-        region["top"],
-        region["width"],
-        region["height"],
-    )
+    return capture_region_gray(_HERE, "score", left, top, width, height)
 
 
 def _log_shot_result(stats: dict, before, after) -> None:
@@ -649,7 +624,7 @@ def _run_inner(
         # the poll it appears instead. The pixel diff gates the ~ms
         # parse; comparing the parsed (speed, angle) suppresses repeat
         # announcements from panel animation frames.
-        wind_now = _crop_wind(frame)
+        wind_now = crop_wind(frame)
         if wind_now is not None and wind_now.size:
             if last_wind_crop is None or wind_now.shape != last_wind_crop.shape:
                 last_wind_crop = wind_now
@@ -855,7 +830,7 @@ def _run_inner(
             # handles those passes.
             and active_model.supports_pose(float(pose[1]))
         ):
-            ws_now, _, wx_now, wy_now = parse_wind(_crop_wind(frame))
+            ws_now, _, wx_now, wy_now = parse_wind(crop_wind(frame))
             if wx_now is not None:
                 model_band, model_best_vy, model_best_ev = model_vy_band(
                     active_model, wx_now, wy_now, float(pose[1]),
@@ -930,7 +905,7 @@ def _run_inner(
         click(left + width // 2, top + height // 2)
         # Snapshot wind state from the pre-click frame (still valid —
         # `frame` is the BGRA buffer captured before the pose match).
-        wind_crop = _crop_wind(frame)
+        wind_crop = crop_wind(frame)
         # Capture the score region post-click: the in-game score only
         # updates after the dart lands, so the region still shows the
         # pre-throw value here.

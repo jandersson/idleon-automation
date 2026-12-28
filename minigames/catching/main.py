@@ -1,6 +1,5 @@
 import argparse
 import csv
-import os
 import sys
 import time
 from collections import deque
@@ -12,6 +11,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 from common.capture import grab_region
 from common.input import click, random_delay, check_failsafe
 from common.monitor import save_frame
+from common.options import env_flag
 from common.regions import get_region
 from common.score_diff import score_region
 from common.session_log import session_log
@@ -221,12 +221,6 @@ def _find_avatar(frame, play_region, anchor):
     return (found[0] + x0, found[1])
 
 
-def _env_flag(name: str) -> bool:
-    """Truthy env var? Lets the launcher GUI (which passes per-bot options as
-    env vars, not CLI args) enable flags that the terminal sets via argparse."""
-    return os.environ.get(name, "").strip().lower() in ("1", "on", "true", "yes")
-
-
 def timed_flap_due(fly_x, fly_y, gap_left_x, gap_center_y,
                    lead_dist_px=LEAD_DIST_PX, low_offset_px=TIMED_LOW_OFFSET_PX) -> bool:
     """Fire the phase-timed flap: the hoop's leading edge is within
@@ -317,10 +311,10 @@ def run():
     args = parser.parse_args()
     # The GUI can't pass --save-frames (it launches with no CLI args), so also
     # honour the CATCHING_SAVE_FRAMES env var its 'Save frames' toggle sets.
-    save_frames = args.save_frames or _env_flag("CATCHING_SAVE_FRAMES")
-    trace = args.trace or _env_flag("CATCHING_TRACE")
-    use_planner = args.planner or _env_flag("CATCHING_PLANNER")
-    use_model = args.model or _env_flag("CATCHING_USE_MODEL") or use_planner
+    save_frames = args.save_frames or env_flag("CATCHING_SAVE_FRAMES")
+    trace = args.trace or env_flag("CATCHING_TRACE")
+    use_planner = args.planner or env_flag("CATCHING_PLANNER")
+    use_model = args.model or env_flag("CATCHING_USE_MODEL") or use_planner
     with session_log(LOGS_DIR) as log_path:
         print(f"Session log: {log_path}")
         session_started = datetime.now().isoformat(timespec="seconds")

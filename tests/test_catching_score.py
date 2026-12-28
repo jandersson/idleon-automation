@@ -9,10 +9,11 @@ import cv2
 import numpy as np
 import pytest
 
+from common.score_ocr import parse_leading_int
 from minigames.catching import score as S
 
 
-# --- parse_pts (the pure text->int helper) ---------------------------------
+# --- parse_leading_int (the pure text->int helper) -------------------------
 
 @pytest.mark.parametrize("text,expected", [
     ("1 PTS", 1),
@@ -27,14 +28,14 @@ from minigames.catching import score as S
     (None, None),
     ("abc", None),
 ])
-def test_parse_pts(text, expected):
-    assert S.parse_pts(text) == expected
+def test_parse_leading_int(text, expected):
+    assert parse_leading_int(text) == expected
 
 
-def test_parse_pts_takes_leading_run_only():
+def test_parse_leading_int_takes_leading_run_only():
     # The number is always leftmost; a misread label after it must not merge in.
-    assert S.parse_pts("12 P7S") == 12
-    assert S.parse_pts("3 BE5T") == 3
+    assert parse_leading_int("12 P7S") == 12
+    assert parse_leading_int("3 BE5T") == 3
 
 
 # --- synthetic glyph helpers -----------------------------------------------

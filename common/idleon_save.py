@@ -404,28 +404,6 @@ def read_darts_cooldown(save_dir: str = SAVE_DIR) -> dict[str, float | int] | No
     }
 
 
-def read_minigame_plays(save_dir: str = SAVE_DIR) -> dict[str, int] | None:
-    """Read MinigamePlays per character from the save. Returns
-    {character_name: plays_remaining} or None if the save can't be read.
-
-    NOTE: the count is account-wide (chopping + catching + mining share
-    one pool, refreshed daily). Each character's PersonalValuesMap
-    field is a stale per-character cache that updates when that
-    character becomes active — same pattern as the hoops cooldown's
-    OL[6]. For the live shared count, prefer `read_minigame_plays_shared`.
-    Kept for tooling that wants the raw per-character snapshots.
-    """
-    data = load_save(save_dir)
-    if data is None:
-        return None
-    out: dict[str, int] = {}
-    for name, info in (data.get("PlayerDATABASE") or {}).items():
-        plays = (info.get("PersonalValuesMap") or {}).get("MinigamePlays")
-        if isinstance(plays, (int, float)):
-            out[name] = int(plays)
-    return out
-
-
 def read_minigame_plays_shared(save_dir: str = SAVE_DIR) -> int | None:
     """Return the shared (account-wide) minigame plays count by reading
     the most-recently-active character's MinigamePlays cache. None if
@@ -525,21 +503,6 @@ def predict_hoops_cooldown_seconds(plays_today: int) -> float:
     plays-today count (#22). Convenience wrapper over
     `minigame_cooldown_ticks_for_plays`."""
     return minigame_cooldown_ticks_for_plays(plays_today) / _OLA_TICKS_PER_SECOND
-
-
-def read_hoops_plays_today(save_dir: str = SAVE_DIR) -> int | None:
-    """Return hoops plays-today (OLA[424]) — resets daily, escalates the
-    cooldown. None if the save can't be read or the array is too short."""
-    data = load_save(save_dir)
-    if data is None:
-        return None
-    ola = data.get("OptionsListAccount")
-    if not isinstance(ola, list) or len(ola) <= _OLA_HOOPS_PLAYS_TODAY:
-        return None
-    n = ola[_OLA_HOOPS_PLAYS_TODAY]
-    if not isinstance(n, (int, float)):
-        return None
-    return int(n)
 
 
 def read_talents(save_dir: str = SAVE_DIR) -> dict[str, dict] | None:
