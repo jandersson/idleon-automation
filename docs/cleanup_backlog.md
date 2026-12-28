@@ -59,3 +59,14 @@ disproved it.
       records which predictor produced the target_y.
 - [x] Tests split: `tests/test_predictor.py` for the new module,
       `tests/test_shot_log.py` slimmed to just logging concerns.
+
+## Chopping: bounce-vs-chop speed experiment (removed 2026-12-28)
+
+**Conclusion (2026-06-11, 10:51 session, pauses after chops 5 and 10):**
+per-sweep peak speed stayed flat inside both chop-free pauses, at low and mid
+speed. Bounces don't ramp the leaf; chops do. The follow-up runs refined this
+to a time-accumulated ramp applied at chop events (see `chopping_notes.md`).
+
+- [x] `BOUNCE_EXPERIMENT_EVERY_N` / `BOUNCE_EXPERIMENT_PAUSE_S` and the
+      fire-pause code in `minigames/chopping/main.py`, disabled since the
+      result. To repeat it at high speed, start from 27c9768.
