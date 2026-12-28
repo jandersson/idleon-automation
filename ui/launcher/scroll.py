@@ -17,6 +17,9 @@ handled.
 from __future__ import annotations
 
 import tkinter as tk
+from tkinter import ttk
+
+from ui.launcher import theme
 
 # Which registered canvas the wheel currently scrolls (the last one the
 # pointer entered). Module-global on purpose: one active target at a time.
@@ -50,3 +53,19 @@ def bind_mousewheel(canvas: tk.Canvas) -> None:
     if not getattr(top, "_wheel_router_bound", False):
         top._wheel_router_bound = True
         top.bind("<MouseWheel>", _route, add="+")
+
+
+def scroll_area(parent, bg: str = theme.BG) -> ttk.Frame:
+    """A vertically scrolling area filling `parent`; pack content into the
+    returned frame."""
+    canvas = tk.Canvas(parent, bg=bg, highlightthickness=0)
+    canvas.pack(side="left", fill="both", expand=True)
+    bar = ttk.Scrollbar(parent, orient="vertical", command=canvas.yview)
+    bar.pack(side="right", fill="y")
+    canvas.config(yscrollcommand=bar.set)
+    inner = ttk.Frame(canvas)
+    canvas.create_window((0, 0), window=inner, anchor="nw")
+    inner.bind("<Configure>",
+               lambda _e: canvas.configure(scrollregion=canvas.bbox("all")))
+    bind_mousewheel(canvas)
+    return inner

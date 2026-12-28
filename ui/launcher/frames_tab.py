@@ -53,21 +53,7 @@ def build(parent: ttk.Frame, app) -> None:
     # Right: scrollable image canvas.
     viewer_frame = ttk.LabelFrame(body, text="Images", padding=4)
     viewer_frame.pack(side="left", fill="both", expand=True)
-
-    app.frame_canvas = tk.Canvas(viewer_frame, bg=theme.CANVAS_BG, highlightthickness=0)
-    app.frame_canvas.pack(side="left", fill="both", expand=True)
-    canvas_scroll = ttk.Scrollbar(viewer_frame, orient="vertical",
-                                  command=app.frame_canvas.yview)
-    canvas_scroll.pack(side="right", fill="y")
-    app.frame_canvas.config(yscrollcommand=canvas_scroll.set)
-
-    app.frame_inner = ttk.Frame(app.frame_canvas)
-    app.frame_canvas.create_window((0, 0), window=app.frame_inner, anchor="nw")
-    app.frame_inner.bind(
-        "<Configure>",
-        lambda _e: app.frame_canvas.configure(scrollregion=app.frame_canvas.bbox("all")),
-    )
-    scroll.bind_mousewheel(app.frame_canvas)
+    app.frame_inner = scroll.scroll_area(viewer_frame, bg=theme.CANVAS_BG)
 
     refresh_frames_list(app)
 

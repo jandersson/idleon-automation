@@ -67,18 +67,7 @@ def build(parent: ttk.Frame, app) -> None:
     # Scrollable results body (a character can have several recommendations).
     body = ttk.Frame(parent)
     body.pack(fill="both", expand=True, padx=6, pady=(0, 6))
-    app.books_canvas = tk.Canvas(body, bg=theme.BG, highlightthickness=0)
-    app.books_canvas.pack(side="left", fill="both", expand=True)
-    sb = ttk.Scrollbar(body, orient="vertical", command=app.books_canvas.yview)
-    sb.pack(side="right", fill="y")
-    app.books_canvas.config(yscrollcommand=sb.set)
-    app.books_inner = ttk.Frame(app.books_canvas)
-    app.books_canvas.create_window((0, 0), window=app.books_inner, anchor="nw")
-    app.books_inner.bind(
-        "<Configure>",
-        lambda _e: app.books_canvas.configure(scrollregion=app.books_canvas.bbox("all")),
-    )
-    scroll.bind_mousewheel(app.books_canvas)
+    app.books_inner = scroll.scroll_area(body)
 
     refresh(app)
 
@@ -133,64 +122,19 @@ def refresh(app) -> None:
         app.books_status.config(text="no characters with talent data in the save")
         return
 
-    # Class-library checkouts (targetable). _is_special guards against the
-    # mapped 15-44 "Special" block sneaking in — the ACTIVE star talents live
-    # in the unmapped 600+ block, read separately below.
-    account = recommend_books_account(talents, TALENT_META, max_book)
-    regular = [r for r in account if not _is_special(r)]
-    special = special_talents_account(talents)
-
     # Account-wide section first: checkouts are a shared pool, so this is
     # the "spend your next books here" list across every character.
-    acct_card = ttk.LabelFrame(
-        app.books_inner,
-        text=f"Account-wide — best books to check out next ({len(regular)} total)",
-        padding=6,
-    )
-    acct_card.pack(fill="x", padx=4, pady=4)
-    if not regular:
-        ttk.Label(acct_card, text="nothing at cap below the max book level",
-                  style="Muted.TLabel").pack(anchor="w")
-    else:
-        for r in regular[:TOP_N_ACCOUNT]:
-            row = ttk.Frame(acct_card)
-            row.pack(fill="x")
-            tag = _IMPORTANCE_TAG.get(r["importance"], "•")
-            ttk.Label(row, text=f"{tag} {r['name']}", width=26).pack(side="left")
-            ttk.Label(row, text=_book_path(r), width=27,
-                      foreground=theme.ACCENT).pack(side="left")
-            ttk.Label(row, text=f"{r['character']}", width=14,
-                      style="Muted.TLabel").pack(side="left")
-            ttk.Label(row, text=f"cap {r['cap']} → up to {max_book}  (+{r['gap']})",
-                      foreground=theme.INFO).pack(side="left")
+    # Class-library checkouts only (targetable). _is_special guards against the
+    # mapped 15-44 "Special" block sneaking in — the ACTIVE star talents live
+    # in the unmapped 600+ block, read separately below.
+    regular = [r for r in recommend_books_account(talents, TALENT_META, max_book)
+               if not _is_special(r)]
+    card = _card(app, f"Account-wide — best books to check out next ({len(regular)} total)")
+    _book_rows(card, regular[:TOP_N_ACCOUNT], max_book, with_character=True)
 
-    # Star/special talents at cap — not a targetable checkout, so their own
-    # section. Read straight from the save's 600+ block; unmapped, so shown by
-    # slot, not name (this block has no authoritative index→name source).
+    special = special_talents_account(talents)
     if special:
-        sp_card = ttk.LabelFrame(
-            app.books_inner,
-            text=f"Special / Star talents at cap — nab if you can ({len(special)})",
-            padding=6,
-        )
-        sp_card.pack(fill="x", padx=4, pady=4)
-        ttk.Label(
-            sp_card,
-            text="These are at cap on at least one character — a higher Star "
-                 "Talent Book would raise them. Not a targetable checkout: nab a "
-                 "random one at the VIP Bookshelf (5 checkouts) or from Special "
-                 "Talent Book drops/quests. Shown by save slot (block isn't named).",
-            style="Muted.TLabel", wraplength=620, justify="left",
-        ).pack(anchor="w", pady=(0, 4))
-        for r in special[:TOP_N_SPECIAL]:
-            row = ttk.Frame(sp_card)
-            row.pack(fill="x")
-            ttk.Label(row, text=f"🌟 special talent · slot {r['index']}",
-                      width=28).pack(side="left")
-            ttk.Label(row, text=f"cap {r['cap']}  ·  at cap",
-                      foreground=theme.WARN, width=18).pack(side="left")
-            ttk.Label(row, text=f"on {r['character']}", width=16,
-                      style="Muted.TLabel").pack(side="left")
+        _special_card(app, special)
 
     # Per-character breakdown below (class-library checkouts only — the star
     # talents above are shared across every character).
@@ -199,27 +143,61 @@ def refresh(app) -> None:
         recs = [r for r in recommend_books(
             t["skill_levels"], t["skill_levels_max"], TALENT_META, max_book,
         ) if not _is_special(r)]
-        card = ttk.LabelFrame(app.books_inner, text=_char_header(name, t, len(recs)),
-                              padding=6)
-        card.pack(fill="x", padx=4, pady=4)
-        if not recs:
-            ttk.Label(card, text="nothing at cap below the max book level",
-                      style="Muted.TLabel").pack(anchor="w")
-            continue
-        for r in recs[:TOP_N_PER_CHARACTER]:
-            total += 1
-            row = ttk.Frame(card)
-            row.pack(fill="x")
-            tag = _IMPORTANCE_TAG.get(r["importance"], "•")
-            ttk.Label(row, text=f"{tag} {r['name']}", width=26).pack(side="left")
-            ttk.Label(row, text=_book_path(r), width=27,
-                      foreground=theme.ACCENT).pack(side="left")
-            ttk.Label(row, text=f"cap {r['cap']} → up to {max_book}  (+{r['gap']})",
-                      foreground=theme.INFO).pack(side="left")
+        shown = recs[:TOP_N_PER_CHARACTER]
+        _book_rows(_card(app, _char_header(name, t, len(recs))), shown, max_book)
+        total += len(shown)
 
     app.books_status.config(
         text=f"{total} book candidate(s) across {len(talents)} character(s)"
              + (f" · {len(special)} star talent(s) to nab" if special else ""))
+
+
+def _card(app, title: str) -> ttk.LabelFrame:
+    card = ttk.LabelFrame(app.books_inner, text=title, padding=6)
+    card.pack(fill="x", padx=4, pady=4)
+    return card
+
+
+def _book_rows(card, recs: list[dict], max_book: int, with_character: bool = False) -> None:
+    if not recs:
+        ttk.Label(card, text="nothing at cap below the max book level",
+                  style="Muted.TLabel").pack(anchor="w")
+    for r in recs:
+        row = ttk.Frame(card)
+        row.pack(fill="x")
+        tag = _IMPORTANCE_TAG.get(r["importance"], "•")
+        ttk.Label(row, text=f"{tag} {r['name']}", width=26).pack(side="left")
+        ttk.Label(row, text=_book_path(r), width=27,
+                  foreground=theme.ACCENT).pack(side="left")
+        if with_character:
+            ttk.Label(row, text=f"{r['character']}", width=14,
+                      style="Muted.TLabel").pack(side="left")
+        ttk.Label(row, text=f"cap {r['cap']} → up to {max_book}  (+{r['gap']})",
+                  foreground=theme.INFO).pack(side="left")
+
+
+def _special_card(app, special: list[dict]) -> None:
+    """Star/special talents at cap — not a targetable checkout, so their own
+    section. Read straight from the save's 600+ block; unmapped, so shown by
+    slot, not name (this block has no authoritative index→name source)."""
+    card = _card(app, f"Special / Star talents at cap — nab if you can ({len(special)})")
+    ttk.Label(
+        card,
+        text="These are at cap on at least one character — a higher Star "
+             "Talent Book would raise them. Not a targetable checkout: nab a "
+             "random one at the VIP Bookshelf (5 checkouts) or from Special "
+             "Talent Book drops/quests. Shown by save slot (block isn't named).",
+        style="Muted.TLabel", wraplength=620, justify="left",
+    ).pack(anchor="w", pady=(0, 4))
+    for r in special[:TOP_N_SPECIAL]:
+        row = ttk.Frame(card)
+        row.pack(fill="x")
+        ttk.Label(row, text=f"🌟 special talent · slot {r['index']}",
+                  width=28).pack(side="left")
+        ttk.Label(row, text=f"cap {r['cap']}  ·  at cap",
+                  foreground=theme.WARN, width=18).pack(side="left")
+        ttk.Label(row, text=f"on {r['character']}", width=16,
+                  style="Muted.TLabel").pack(side="left")
 
 
 def _char_header(name: str, t: dict, n_recs: int) -> str:

@@ -14,7 +14,7 @@ not stored).
 
 Two call sites:
 - `scripts/observe_hoops_cooldown.py` — standalone polling CLI
-- `ui/launcher/bots_tab.py:refresh_tries` — piggybacks on the launcher's
+- `ui/launcher/app.py:refresh_account` — piggybacks on the launcher's
   existing mtime-tick so observations accumulate whenever the launcher
   is open (bot runs, manual plays, character switches all count).
 """
@@ -48,8 +48,8 @@ OLA_INDICES_OF_INTEREST: dict[str, int] = {
 
 def save_mtime(save_dir: str = SAVE_DIR) -> float:
     """Newest mtime among the LevelDB save files, or 0 if unreachable.
-    Mirrors the launcher's `_save_mtime` so observations anchor to the
-    same notion of save time the launcher uses."""
+    The launcher and the observations both anchor to this notion of
+    save time."""
     try:
         files = (glob.glob(os.path.join(save_dir, "*.log"))
                  + glob.glob(os.path.join(save_dir, "*.ldb")))

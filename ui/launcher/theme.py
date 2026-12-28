@@ -11,6 +11,7 @@ it once on the root before building any widgets.
 Layout rhythm: use the PAD_* constants instead of ad-hoc pixel values so
 spacing stays consistent across tabs.
 """
+import tkinter as tk
 from pathlib import Path
 from tkinter import ttk
 
@@ -45,6 +46,18 @@ BOT_COLORS = {
 
 def bot_color(name: str) -> str:
     return BOT_COLORS.get(name, ACCENT)
+
+
+def bot_card(parent, name: str, **pack) -> ttk.Frame:
+    """A full-width card with the bot's accent stripe; returns its body.
+    `pack` is extra spacing for the card itself."""
+    outer = tk.Frame(parent, bg=SURFACE, highlightthickness=1,
+                     highlightbackground=BORDER)
+    outer.pack(fill="x", **pack)
+    tk.Frame(outer, bg=bot_color(name), width=4).pack(side="left", fill="y")
+    body = ttk.Frame(outer, style="Card.TFrame", padding=(PAD, PAD_S))
+    body.pack(side="left", fill="both", expand=True)
+    return body
 
 
 # --- Type scale -------------------------------------------------------------

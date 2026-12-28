@@ -13,7 +13,6 @@ Architecture (2026-07-11 refactor):
 """
 import queue
 import subprocess
-import sys
 import time
 import tkinter as tk
 from datetime import datetime
@@ -27,10 +26,11 @@ from common.hoops_cooldown_observer import (
     record_observation as _record_hoops_cooldown_observation,
     estimate_daily_reset,
     next_daily_reset,
+    save_mtime,
 )
 from common.idleon_save import read_minigame_plays_shared, read_hoops_cooldown
 from ui.launcher import (
-    books_tab, bots_tab, cards_tab, frames_tab, setup_tab,
+    books_tab, bots_tab, cards_tab, frames_tab, process, setup_tab,
     sql_tab, stamps_tab, state, theme,
 )
 from ui.launcher.config import MINIGAMES
@@ -110,10 +110,6 @@ class Launcher:
             pass
         self.root.after(80, self._poll_queue)
 
-    # Back-compat shim for tabs that log directly.
-    def enqueue_log(self, text: str) -> None:
-        self.emit("log", text)
-
     # ---- UI construction ---------------------------------------------------
     def _build_ui(self) -> None:
         self._build_header()
@@ -158,7 +154,7 @@ class Launcher:
         if cd is not None:
             # Anchor to save mtime, not read time: cd reflects the cooldown
             # at save time, so extrapolation stays exact across flushes.
-            anchor = _save_mtime() or time.time()
+            anchor = save_mtime() or time.time()
             self.hoops_cooldown_snapshot = (anchor, cd)
             try:
                 # Feeds the cooldown-formula work (#22); gitignored output.
@@ -187,7 +183,7 @@ class Launcher:
     def _tick(self) -> None:
         """1 Hz UI tick: live hoops-cooldown countdown, reset countdown,
         save-flush detection, and per-bot runtime timers (via event)."""
-        mtime = _save_mtime()
+        mtime = save_mtime()
         if mtime > self.last_save_mtime:
             self.last_save_mtime = mtime
             self.refresh_account(silent=True)
@@ -249,30 +245,12 @@ class Launcher:
     # ---- lifecycle ---------------------------------------------------------
     def _on_close(self) -> None:
         for proc in list(self.processes.values()) + list(self.oneshot_procs.values()):
-            if proc is None:
-                continue
-            if sys.platform == "win32":
-                subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)],
-                               capture_output=True)
-            else:
-                proc.terminate()
+            if proc is not None:
+                process.kill(proc)
         self.root.destroy()
 
     def run(self) -> None:
         self.root.mainloop()
-
-
-def _save_mtime() -> float:
-    """Newest mtime among the Idleon LevelDB save files, 0 if unreachable."""
-    import glob
-    import os
-    save_dir = os.path.expandvars(r"%APPDATA%\legends-of-idleon\Local Storage\leveldb")
-    try:
-        files = (glob.glob(os.path.join(save_dir, "*.log"))
-                 + glob.glob(os.path.join(save_dir, "*.ldb")))
-        return max((os.path.getmtime(p) for p in files), default=0.0)
-    except OSError:
-        return 0.0
 
 
 def run():

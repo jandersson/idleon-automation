@@ -6,7 +6,6 @@ targets. Star math is ported from IdleonToolbox (see card_recommender);
 metadata comes from the vendored card_data.CARD_META. Reads everything
 from the local save.
 """
-import tkinter as tk
 from tkinter import ttk
 
 from common.idleon_save import (
@@ -35,18 +34,7 @@ def build(parent: ttk.Frame, app) -> None:
 
     body = ttk.Frame(parent)
     body.pack(fill="both", expand=True, padx=6, pady=(0, 6))
-    app.cards_canvas = tk.Canvas(body, bg=theme.BG, highlightthickness=0)
-    app.cards_canvas.pack(side="left", fill="both", expand=True)
-    sb = ttk.Scrollbar(body, orient="vertical", command=app.cards_canvas.yview)
-    sb.pack(side="right", fill="y")
-    app.cards_canvas.config(yscrollcommand=sb.set)
-    app.cards_inner = ttk.Frame(app.cards_canvas)
-    app.cards_canvas.create_window((0, 0), window=app.cards_inner, anchor="nw")
-    app.cards_inner.bind(
-        "<Configure>",
-        lambda _e: app.cards_canvas.configure(scrollregion=app.cards_canvas.bbox("all")),
-    )
-    scroll.bind_mousewheel(app.cards_canvas)
+    app.cards_inner = scroll.scroll_area(body)
 
     refresh(app)
 

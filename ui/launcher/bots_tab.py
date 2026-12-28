@@ -10,6 +10,7 @@ log. The old tries strip moved to the shell header (visible on all tabs).
 """
 from __future__ import annotations
 
+import importlib
 import time
 import tkinter as tk
 from tkinter import ttk
@@ -58,13 +59,7 @@ class BotRow:
         self.started_at: float | None = None
         color = theme.bot_color(self.name)
 
-        outer = tk.Frame(parent, bg=theme.SURFACE, highlightthickness=1,
-                         highlightbackground=theme.BORDER)
-        outer.pack(fill="x", pady=theme.PAD_XS)
-        tk.Frame(outer, bg=color, width=4).pack(side="left", fill="y")
-        body = ttk.Frame(outer, style="Card.TFrame",
-                         padding=(theme.PAD, theme.PAD_S))
-        body.pack(side="left", fill="both", expand=True)
+        body = theme.bot_card(parent, self.name, pady=theme.PAD_XS)
 
         top = ttk.Frame(body, style="Card.TFrame")
         top.pack(fill="x")
@@ -244,13 +239,8 @@ def build_templates_row(parent: ttk.Frame, app, game_name: str) -> None:
 
 def template_status(game_name: str) -> tuple[set[int], set[int]]:
     """(captured_digits, missing_digits) for the game's digit_templates."""
-    template_dir = (config.PROJECT_ROOT / "minigames" / game_name
-                    / "assets" / "digit_templates")
-    captured: set[int] = set()
-    if template_dir.exists():
-        for d in range(10):
-            if (template_dir / f"{d}.png").exists():
-                captured.add(d)
+    template_dir = config.MINIGAMES_DIR / game_name / "assets" / "digit_templates"
+    captured = {d for d in range(10) if (template_dir / f"{d}.png").exists()}
     return captured, set(range(10)) - captured
 
 
@@ -269,68 +259,69 @@ def update_template_label(app, game_name: str) -> None:
 
 
 def capture_templates_from_game(app, game_name: str, score_var: tk.StringVar) -> None:
-    """Grab the live game frame, crop the score region, and save any new
-    digit templates assuming the visible score equals the entered value.
-    Skips save when the component count mismatches the score's digits
-    (stale region pick / wrong screen)."""
+    """Save any new digit templates from the live game, assuming the visible
+    score equals the entered value."""
+    def log(text: str) -> None:
+        app.emit("log", f"[templates:{game_name}] capture{text}\n")
+
     raw = score_var.get().strip()
-    try:
-        score = int(raw)
-        if score < 0:
-            raise ValueError("negative score")
-    except ValueError:
-        app.emit("log", f"[templates:{game_name}] capture: '{raw}' is not a "
-                        f"non-negative int\n")
+    if not raw.isdecimal():
+        log(f": '{raw}' is not a non-negative int")
         return
     try:
-        import cv2
-        from common.capture import grab_region
-        from common.regions import get_region
-        from common.score_template_ocr import extract_digit_components, save_template
-        from common.window import get_bounds, WindowNotFoundError
-
-        mod = __import__(f"minigames.{game_name}.main", fromlist=["WINDOW_TITLE"])
-        try:
-            left, top, width, height = get_bounds(mod.WINDOW_TITLE)
-        except WindowNotFoundError as e:
-            app.emit("log", f"[templates:{game_name}] capture: {e}\n")
-            return
-        frame = grab_region(left, top, width, height)
-        bgr = cv2.cvtColor(frame, cv2.COLOR_BGRA2BGR)
-        game_dir = config.PROJECT_ROOT / "minigames" / game_name
-        region = get_region(game_dir, "score", width, height)
-        if region is None:
-            app.emit("log", f"[templates:{game_name}] capture: no score region "
-                            f"picked (run '{game_name}-pick-score-region')\n")
-            return
-        crop = bgr[region["top"]:region["top"] + region["height"],
-                   region["left"]:region["left"] + region["width"]]
-        components = extract_digit_components(crop)
-        score_str = str(score)
-        if len(components) != len(score_str):
-            app.emit("log", f"[templates:{game_name}] capture: {len(components)} "
-                            f"components vs {len(score_str)} digits — is the "
-                            f"game visible and the region right?\n")
-            return
-        template_dir = game_dir / "assets" / "digit_templates"
-        saved, skipped = [], []
-        for (patch, _box), digit_char in zip(components, score_str):
-            digit = int(digit_char)
-            if (template_dir / f"{digit}.png").exists():
-                skipped.append(digit)
-                continue
-            save_template(template_dir, digit, patch)
-            saved.append(digit)
+        saved, skipped = _save_score_digits(game_name, str(int(raw)))
         if saved:
-            app.emit("log", f"[templates:{game_name}] capture: saved "
-                            f"{', '.join(map(str, saved))}\n")
+            log(f": saved {', '.join(saved)}")
         if skipped:
-            app.emit("log", f"[templates:{game_name}] capture: skipped "
-                            f"{', '.join(map(str, skipped))} (already present)\n")
+            log(f": skipped {', '.join(skipped)} (already present)")
         score_var.set("")
+    except CaptureError as e:
+        log(f": {e}")
+        return
     except Exception as e:
-        app.emit("log", f"[templates:{game_name}] capture failed: {e!r}\n")
+        log(f" failed: {e!r}")
     update_template_label(app, game_name)
+
+
+class CaptureError(Exception):
+    """The game's score could not be read; the message says why."""
+
+
+def _save_score_digits(game_name: str, score: str) -> tuple[list[str], list[str]]:
+    """Grab the live game frame, crop the score region and save its digits as
+    templates. Returns (saved, already present). Refuses when the component
+    count mismatches the score's digits (stale region pick / wrong screen)."""
+    import cv2
+    from common.capture import grab_region
+    from common.regions import get_region
+    from common.score_template_ocr import extract_digit_components, save_template
+    from common.window import get_bounds, WindowNotFoundError
+
+    mod = importlib.import_module(f"minigames.{game_name}.main")
+    try:
+        left, top, width, height = get_bounds(mod.WINDOW_TITLE)
+    except WindowNotFoundError as e:
+        raise CaptureError(e) from e
+    bgr = cv2.cvtColor(grab_region(left, top, width, height), cv2.COLOR_BGRA2BGR)
+    game_dir = config.MINIGAMES_DIR / game_name
+    region = get_region(game_dir, "score", width, height)
+    if region is None:
+        raise CaptureError(f"no score region picked (run '{game_name}-pick-score-region')")
+    components = extract_digit_components(
+        bgr[region["top"]:region["top"] + region["height"],
+            region["left"]:region["left"] + region["width"]])
+    if len(components) != len(score):
+        raise CaptureError(f"{len(components)} components vs {len(score)} digits — is the "
+                           f"game visible and the region right?")
+    template_dir = game_dir / "assets" / "digit_templates"
+    saved, skipped = [], []
+    for (patch, _box), digit in zip(components, score):
+        if (template_dir / f"{digit}.png").exists():
+            skipped.append(digit)
+        else:
+            save_template(template_dir, int(digit), patch)
+            saved.append(digit)
+    return saved, skipped
 
 
 def refresh_templates(app, game_name: str) -> None:

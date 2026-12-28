@@ -32,10 +32,12 @@ def build(parent: ttk.Frame, app) -> None:
     db_combo = ttk.Combobox(top, textvariable=db_var, state="readonly",
                             values=list(dbs.keys()), width=40)
     db_combo.pack(side="left", padx=(4, 12))
-    ttk.Button(top, text="Run (Ctrl+Enter)", width=18,
-               command=lambda: run_query(dbs[db_var.get()],
-                                         query_text.get("1.0", "end").strip(),
-                                         tree, status)).pack(side="left")
+
+    def run(_event=None) -> str:
+        run_query(dbs[db_var.get()], query_text.get("1.0", "end").strip(), tree, status)
+        return "break"  # keep Ctrl+Enter from also inserting a newline
+
+    ttk.Button(top, text="Run (Ctrl+Enter)", width=18, command=run).pack(side="left")
     status = ttk.Label(top, text="", style="Muted.TLabel")
     status.pack(side="left", padx=(12, 0))
 
@@ -46,10 +48,7 @@ def build(parent: ttk.Frame, app) -> None:
                          bg=theme.LOG_BG, fg=theme.TEXT, insertbackground=theme.TEXT,
                          relief="flat", borderwidth=0, padx=6, pady=4)
     query_text.pack(fill="x")
-    query_text.bind("<Control-Return>",
-                    lambda e: (run_query(dbs[db_var.get()],
-                                         query_text.get("1.0", "end").strip(),
-                                         tree, status), "break")[1])
+    query_text.bind("<Control-Return>", run)
 
     # When DB changes, reset the query to a sensible starter
     def _on_db_change(*_):
@@ -122,11 +121,8 @@ def run_query(db_path: Path, sql: str, tree: ttk.Treeview, status: ttk.Label) ->
         status.config(text=f"error: {e}", foreground=theme.DANGER)
         return
     finally:
-        try:
-            if conn is not None:
-                conn.close()
-        except Exception:
-            pass
+        if conn is not None:
+            conn.close()
 
     # Reset tree
     for c in tree["columns"]:

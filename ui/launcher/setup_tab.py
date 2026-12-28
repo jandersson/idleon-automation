@@ -16,16 +16,9 @@ _COLS = 5  # buttons per row inside a card
 
 def build(parent: ttk.Frame, app) -> None:
     for mg in config.MINIGAMES:
-        color = theme.bot_color(mg["name"])
-        outer = tk.Frame(parent, bg=theme.SURFACE, highlightthickness=1,
-                         highlightbackground=theme.BORDER)
-        outer.pack(fill="x", padx=theme.PAD, pady=theme.PAD_XS)
-        tk.Frame(outer, bg=color, width=4).pack(side="left", fill="y")
-        body = ttk.Frame(outer, style="Card.TFrame",
-                         padding=(theme.PAD, theme.PAD_S))
-        body.pack(side="left", fill="both", expand=True)
+        body = theme.bot_card(parent, mg["name"], padx=theme.PAD, pady=theme.PAD_XS)
         tk.Label(body, text=f"{mg.get('emoji', '')} {mg['name'].capitalize()}",
-                 fg=color, bg=theme.SURFACE, font=theme.FONT_BOLD,
+                 fg=theme.bot_color(mg["name"]), bg=theme.SURFACE, font=theme.FONT_BOLD,
                  anchor="w").grid(row=0, column=0, columnspan=_COLS, sticky="w",
                                   pady=(0, theme.PAD_XS))
         for i, (setup_label, cmd) in enumerate(mg["setup"]):

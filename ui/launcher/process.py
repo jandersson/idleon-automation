@@ -54,7 +54,7 @@ def stop_bot(app, mg: dict) -> None:
     if proc is None:
         return
     app.emit("log", f"[{mg['name']}] stopping...\n")
-    _kill(proc)
+    kill(proc)
 
 
 def run_oneshot(app, entry_point: str) -> None:
@@ -68,10 +68,10 @@ def stop_oneshot(app, entry_point: str) -> None:
     if proc is None:
         return
     app.emit("log", f"[{entry_point}] stopping...\n")
-    _kill(proc)
+    kill(proc)
 
 
-def _kill(proc: subprocess.Popen) -> None:
+def kill(proc: subprocess.Popen) -> None:
     if sys.platform == "win32":
         subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)],
                        capture_output=True)

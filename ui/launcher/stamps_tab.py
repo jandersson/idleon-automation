@@ -6,7 +6,6 @@ material: the actionable "quick wins" list, affordable ones first. Cost data is
 vendored (stamp_data); reduction sources aren't modelled yet (#96), so material
 costs are a safe upper bound (a stamp shown affordable genuinely is).
 """
-import tkinter as tk
 from tkinter import ttk
 
 from common.idleon_save import read_stamps, read_materials
@@ -38,18 +37,7 @@ def build(parent: ttk.Frame, app) -> None:
 
     body = ttk.Frame(parent)
     body.pack(fill="both", expand=True, padx=6, pady=(0, 6))
-    app.stamps_canvas = tk.Canvas(body, bg=theme.BG, highlightthickness=0)
-    app.stamps_canvas.pack(side="left", fill="both", expand=True)
-    sb = ttk.Scrollbar(body, orient="vertical", command=app.stamps_canvas.yview)
-    sb.pack(side="right", fill="y")
-    app.stamps_canvas.config(yscrollcommand=sb.set)
-    app.stamps_inner = ttk.Frame(app.stamps_canvas)
-    app.stamps_canvas.create_window((0, 0), window=app.stamps_inner, anchor="nw")
-    app.stamps_inner.bind(
-        "<Configure>",
-        lambda _e: app.stamps_canvas.configure(scrollregion=app.stamps_canvas.bbox("all")),
-    )
-    scroll.bind_mousewheel(app.stamps_canvas)
+    app.stamps_inner = scroll.scroll_area(body)
 
     refresh(app)
 
