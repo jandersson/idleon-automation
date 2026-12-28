@@ -64,7 +64,7 @@ ui/                 user-facing UI (launcher, future dashboards)
 
 Every minigame folder follows the same quartet:
 
-- `main.py` — main loop with a `run()` entry point. **Also the config file** for that minigame: holds `WINDOW_TITLE`, region constants, tuning knobs. Other scripts in the folder import these from `main`.
+- `main.py` — main loop with a `run()` entry point. **Also the config file** for that minigame: holds `WINDOW_TITLE`, region constants, tuning knobs. Other scripts in the folder import these from `main`. The loop's state lives in one run class (`DartsRun`, `FishingRun`, `MiningRun`, …) with a method per step; pure rules that don't read the knobs go in sibling modules (`aim.py`, `score.py`, `cast_outcome.py`).
 - `detector.py` — pure CV functions, no IO. Takes a frame, returns coordinates / classifications.
 - `capture.py` or `calibrate.py` — optional one-off tooling that writes debug images to disk. Used to gather templates (hoops) or visualize HSV masks (chopping).
 - `assets/` — templates, captures, or calibration output.
