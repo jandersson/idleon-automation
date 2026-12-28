@@ -678,11 +678,9 @@ class _Session:
         # target between this sample and the previous one (catches the fast
         # mid-bob region where ±tolerance is narrower than per-sample movement).
         # When clamped, target_y is unreachable; the platform only kisses
-        # effective_target_y (its bob max) for a single sample per cycle and we
-        # easily miss it with the tight tolerance — so widen specifically for
-        # the clamped case.
-        active_tolerance = max(Y_TOLERANCE, 6) if clamped else Y_TOLERANCE
-        in_window = abs(py - effective_target_y) <= active_tolerance
+        # effective_target_y (its bob max) for a single sample per cycle. The
+        # tolerance is the same there; only the direction gate below is bypassed.
+        in_window = abs(py - effective_target_y) <= Y_TOLERANCE
         crossed = self.prev_py is not None and (
             (self.prev_py - effective_target_y) * (py - effective_target_y) < 0
         )

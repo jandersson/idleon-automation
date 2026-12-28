@@ -524,7 +524,7 @@ def test_retarget_leaves_mid_range_target_alone():
 
 def test_retarget_leaves_out_of_range_target_to_clamp_path():
     # Beyond the bob range the existing clamp logic fires (direction
-    # bypass + widened tolerance) — retarget must not interfere.
+    # bypass) — retarget must not interfere.
     from minigames.hoops.aim import _retarget_within_bob
     ys = [289, 400, 509]
     assert _retarget_within_bob(600, ys) == 600
@@ -746,6 +746,39 @@ def test_after_shot_back_rim_arm_alternates_and_clears():
     assert tracking.pending_nudge_arm == "control"
     tracking.after_shot(False, 4, 700, _flight(400, 400, 400))
     assert tracking.pending_nudge_arm is None
+
+
+def test_attempt_is_counted_without_a_score_reading():
+    """No score region picked: the outcome is unknown, the shot still happened."""
+    stats = {"makes": 0, "attempts": 0, "session_score": 0}
+    assert _log_shot_result(stats, None, None) == (None, None, None)
+    assert stats == {"makes": 0, "attempts": 1, "session_score": 0}
+
+
+def test_shots_without_score_region_are_numbered_and_alternate_the_back_rim_arm(tmp_path, monkeypatch):
+    """shot_idx comes from stats["attempts"]; uncounted shots all got index 1,
+    so the back-rim A/B (#97, by index parity) only ever picked "control"."""
+    from minigames.hoops import main
+    from minigames.hoops.shot_log import open_db
+    monkeypatch.setattr(main, "click", lambda x, y: None)
+    monkeypatch.setattr(main, "random_delay", lambda lo, hi: None)
+    monkeypatch.setattr(main, "find_game_prompt", lambda frame: (False, 0.1))
+    monkeypatch.setattr(main, "capture_region_gray", lambda *a: None)
+    monkeypatch.setattr(main, "_flight_trajectory", lambda *a: _flight(500, 750, 500))
+    monkeypatch.setattr(main, "MONITOR_MODE", False)
+    monkeypatch.setattr(main, "POST_SHOT_COOLDOWN", 0)
+    db = open_db(tmp_path / "shots.db")
+    session = main._Session("2026-01-01T00:00:00", db, {}, None)
+    session.hoop = main._Hoop(700, 400, 0.97, 1.0)
+    arms = []
+    for _ in range(4):
+        session.target = main._Target(430, 30, 0, 30, "predictor", "up", True)
+        session.shoot(None, main._Fire(136, 430, 430, False, "up"))
+        arms.append(session.tracking.pending_nudge_arm)
+    rows = db.execute("SELECT shot_idx, made FROM shots ORDER BY id").fetchall()
+    db.close()
+    assert rows == [(1, None), (2, None), (3, None), (4, None)]
+    assert arms == ["control", "nudge", "control", "nudge"]
 
 
 def test_lives_diff_needs_a_populated_region():

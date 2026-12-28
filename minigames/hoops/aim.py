@@ -153,7 +153,7 @@ def _retarget_within_bob(
     detection).
 
     Targets OUTSIDE the range are left alone — the clamp path handles
-    those with a direction bypass and widened tolerance.
+    those with a direction bypass.
     """
     ymin, ymax = min(ys), max(ys)
     upper, lower = ymax - margin, ymin + margin

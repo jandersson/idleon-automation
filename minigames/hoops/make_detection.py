@@ -54,7 +54,7 @@ def _log_shot_result(
 ) -> tuple[bool | None, float | None, int | None]:
     """Print the score diff line and update stats. Returns
     (changed, diff, computed_increment) or (None, None, None) if either
-    score snapshot was missing.
+    score snapshot was missing. The attempt is counted in both cases.
 
     Make detection now anchors on the running session score (in `stats`,
     keys "session_score") rather than requiring a per-shot OCR'd `sb`.
@@ -71,6 +71,9 @@ def _log_shot_result(
         misread — almost certainly a tesseract error, since you can't
         score >2 in a single shot.
     """
+    # Counted before the return below: the next shot's index, and with it the
+    # back-rim A/B arm, is derived from this total.
+    stats["attempts"] += 1
     if before is None or after is None:
         return None, None, None
     _, diff = score_changed(before, after)
@@ -109,7 +112,6 @@ def _log_shot_result(
     if score_after_int is not None and score_after_int > session_score:
         stats["session_score"] = score_after_int
 
-    stats["attempts"] += 1
     if changed:
         stats["makes"] += 1
         if oval_active and not trajectory_plausible:

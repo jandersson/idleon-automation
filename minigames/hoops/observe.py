@@ -98,7 +98,7 @@ def _make_handler(shot_db, session_started: str, code_commit: str | None,
             left, top, width, height = get_bounds(WINDOW_TITLE)
         except WindowNotFoundError:
             return
-        hoop_pos, hoop_conf = find_rim(frame)
+        hoop_pos, hoop_conf, _ = find_rim(frame)
         platform_pos, _ = find_platform(frame)
         score_before = _capture_score_region(left, top, width, height)
         score_before_int = read_score(score_before) if score_before is not None else None
