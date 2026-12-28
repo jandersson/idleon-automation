@@ -722,7 +722,7 @@ Consequences + fix:
 The delta alone can't name a multi-catch or tell a lone eel from two greens
 (both +2). On a **measured** catch the detector already knows which fish were
 near the landing before vs after, so the fish that **vanished** are the actual
-catch — `main.vanished_fish` returns that set. Matching is by kind **and
+catch — `cast_outcome.vanished_fish` returns that set. Matching is by kind **and
 position**: each near-landing pre-fish is paired to the nearest still-unclaimed
 post sighting of the same kind within `SLIDE_BUDGET_PX` (it slid, wasn't caught);
 a pre-fish with no such match vanished → caught. The position pairing (not

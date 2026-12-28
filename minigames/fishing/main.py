@@ -34,10 +34,14 @@ model_nolead) to prove it before defaulting, since the catch radius is tight
 """
 import argparse
 import random
+import sqlite3
 import sys
 import time
+from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
+
+import numpy as np
 
 sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 
@@ -57,11 +61,14 @@ from minigames.fishing.fish_log import (
     open_db, log_cast, set_outcome, log_run, fetch_cast_samples,
 )
 from minigames.fishing.cast_model import (
-    FISH_VALUE, MIN_SAMPLES, fit_cast_model, charge_for_distance,
+    CastModel, FISH_VALUE, MIN_SAMPLES, fit_cast_model, charge_for_distance,
     distance_for_charge, choose_target, lands_on_mine_only, nearest_fish_target,
     theil_sen_velocity, lead_fish_dist, LEAD_TIME_FALLBACK_S,
 )
-from minigames.fishing.score import read_score, kind_from_delta, score_crop
+from minigames.fishing.cast_outcome import (
+    _classify_catch, _resolve_catch, _streak_after, attribute_catch, vanished_fish,
+)
+from minigames.fishing.score import read_score, score_crop
 
 _HERE = Path(__file__).parent
 LOGS_DIR = _HERE / "assets" / "logs"
@@ -178,193 +185,6 @@ NO_FISH_WARN_S = 4.0
 NO_FISH_SAVE_EVERY_S = 2.0
 
 
-def _measure_landing(win_left, win_top, play, settle_s, poll_s,
-                     frames_dir=None, cast_idx=0):
-    """Poll find_lure after a cast and return (landed (x, y), frame): the
-    bobber's FARTHEST x = the landing (it reels in after landing, so max-x is
-    the landing, not the settled/retracted read). Exits early once the bobber
-    retracts past the max or vanishes after being seen, keeping the grab count
-    low. (None, None) if never seen (cast landed off the play region).
-
-    The cast power is the charge bar (returned by charge_and_release at
-    release), not measured here — this poll only locates the bobber to classify
-    the hit and supply landed_dist as the model's training target.
-
-    The landing is trusted only if the lure SETTLED (MIN_LANDING_DETECTIONS
-    sightings near the farthest x); a single flicker returns (None, None, ...) so
-    it isn't logged (#58).
-
-    Returns (landing (x, y), landed_frame, pre_frame). `pre_frame` is the last
-    frame BEFORE the lure first appears — the catch test compares the fish there
-    (about to be caught) against the landed frame, since a caught fish DISAPPEARS
-    (a fish present at the landing post-cast means it was NOT caught, #58).
-
-    When frames_dir is set (--save-frames), every poll frame is saved with the
-    find_lure x (or NA) in the name — for debugging which moment the landing
-    read latches onto (#58)."""
-    dets: list[tuple[int, int, "object"]] = []   # all (x, y, frame) sightings
-    pre_frame = None             # most recent frame before the lure appears
-    seen = False
-    deadline = time.time() + settle_s
-    j = 0
-    while time.time() < deadline:
-        post = grab_region(
-            win_left + play["left"], win_top + play["top"],
-            play["width"], play["height"],
-        )
-        lure = find_lure(post)
-        if frames_dir is not None:
-            lx = lure[0] if lure is not None else "NA"
-            save_frame(frames_dir / f"cast{cast_idx:02d}_p{j:02d}_x{lx}.png", post)
-        j += 1
-        if lure is not None:
-            seen = True
-            dets.append((lure[0], lure[1], post))
-            if lure[0] < max(d[0] for d in dets) - LANDING_RETRACT_PX:
-                break              # reeling in past the landing -> done
-        elif seen:
-            break                  # bobber vanished after landing -> done
-        else:
-            pre_frame = post       # not seen yet -> keep as the pre-catch frame
-        time.sleep(poll_s)
-    landing = _landing_from_detections(dets)
-    if landing is None:
-        return None, None, pre_frame
-    return (landing[0], landing[1]), landing[2], pre_frame
-
-
-def _classify_catch(pre_fish: list[dict], post_fish: list[dict], landed_x: int,
-                    radius: int = CATCH_RADIUS) -> tuple[str, int]:
-    """Classify a cast outcome from the fish near the landing BEFORE vs AFTER the
-    lure arrives. A catch = a fish that was within `radius` of the landing just
-    before is GONE after (the caught fish is consumed/vanishes); a fish still
-    sitting there means the lure missed it. Returns (kind, made).
-
-    This replaces the old 'is a fish at the landing now?' test, which scored
-    every catch as a miss because the fish has already vanished by then (#58)."""
-    near = sorted((f for f in pre_fish if abs(f["x"] - landed_x) <= radius),
-                  key=lambda f: abs(f["x"] - landed_x))
-    if not near:
-        return "miss", 0          # nothing was there to catch
-    if any(abs(f["x"] - landed_x) <= radius for f in post_fish):
-        return "miss", 0          # a fish is still there -> not caught
-    return near[0]["kind"], 1     # the nearest fish vanished -> caught
-
-
-def vanished_fish(pre_fish: list[dict], post_fish: list[dict], landed_x: int,
-                  radius: int = CATCH_RADIUS,
-                  slide_budget: int = SLIDE_BUDGET_PX) -> list[dict]:
-    """Fish that were near the landing just before the lure arrived and are GONE
-    after — the actual catch(es). The sliding mechanic converges several fish, so
-    one cast can consume more than one; this returns a LIST (vs _classify_catch's
-    single nearest). Pure.
-
-    Matching is by kind AND POSITION: each near-landing pre fish is paired to the
-    nearest still-unclaimed post fish of the SAME kind within `slide_budget` px (it
-    moved, wasn't caught); a pre fish with no such match VANISHED -> caught. The
-    position pairing (not kind-alone) is what stops a fish that merely SLID out of
-    the landing radius from being miscounted as caught — fish routinely slide
-    >radius between frames (docs), so kind-alone over-counts (#66, review-flagged).
-
-    A caught fish that was UNDETECTED in `pre_fish` (e.g. an under-matched eel)
-    simply isn't in the result — `attribute_catch` then cross-checks the vanished
-    set's value-sum against the score delta and falls back to the delta's kind
-    guess on any mismatch, so this can stay permissive. The rare residual it can't
-    catch (an undetected catch whose value is offset by a flickered-out uncaught
-    fish of equal value) only mis-labels data; points/made/streak-gating are
-    unaffected."""
-    near_pre = sorted((f for f in pre_fish if abs(f["x"] - landed_x) <= radius),
-                      key=lambda f: abs(f["x"] - landed_x))
-    remaining = list(post_fish)
-    vanished: list[dict] = []
-    for f in near_pre:
-        match_i = match_d = None
-        for i, p in enumerate(remaining):
-            if p["kind"] != f["kind"]:
-                continue
-            d = abs(p["x"] - f["x"])
-            if d <= slide_budget and (match_d is None or d < match_d):
-                match_i, match_d = i, d
-        if match_i is None:
-            vanished.append(f)          # no same-kind post sighting nearby -> caught
-        else:
-            remaining.pop(match_i)      # paired to a post sighting -> slid, not caught
-    return vanished
-
-
-def attribute_catch(vanished: list[dict], delta: int | None
-                    ) -> tuple[str | None, int | None]:
-    """Name a measured catch's kind(s) and fish COUNT from the vanished set, but
-    ONLY when their FISH_VALUE sum equals the score `delta` — the cross-check that
-    rejects a detection flicker (a dropped/extra fish makes the sum mismatch).
-    Returns ``(kind_label, n_fish)`` — a '+'-joined sorted label ('eel+squid', or
-    just 'green' for a lone fish) and the fish count — or ``(None, None)`` when the
-    set can't be trusted (nothing vanished, no positive delta, or the sum
-    mismatches), so the caller keeps the score-delta's kind guess and a +1 streak.
-
-    This disambiguates what the delta alone can't: a +2 is a lone eel OR two
-    greens, a +5 ('multi') is eel+squid — naming the kinds on measured catches and
-    giving the per-fish count the streak undercounts on converged catches
-    (#66/#70). Far casts with no measured bobber pass `vanished=[]` and fall back.
-    Pure.
-
-    Only SCORING fish (FISH_VALUE > 0) count toward the label, sum, and count: a
-    zero-value fish (megalodon, or any future non-scoring kind) must never inflate
-    the streak count nor let the value-sum match coincidentally. (Today's detector
-    leaves megalodon off, so the vanished set is already all-scoring — this keeps
-    the guard from depending on that.)"""
-    scoring = [f for f in vanished if FISH_VALUE.get(f["kind"], 0) > 0]
-    if not scoring or not delta or delta <= 0:
-        return None, None
-    if sum(FISH_VALUE[f["kind"]] for f in scoring) != delta:
-        return None, None
-    return "+".join(sorted(f["kind"] for f in scoring)), len(scoring)
-
-
-def _streak_after(streak: int, landed_kind: str | None, n_caught: int) -> int:
-    """The streak after a catch. A Whale resets it to 1 (wiki) — tested against
-    the '+'-split label so a CONVERGED catch containing a whale ('green+whale')
-    resets too, not only the lone 'whale' (review-flagged). Otherwise the streak
-    advances by the NUMBER OF FISH caught (the game counts per fish, so a converged
-    multi-catch is +2/+3); n_caught is 1 when the count can't be measured (#70)."""
-    if "whale" in (landed_kind or "").split("+"):
-        return 1
-    return streak + n_caught
-
-
-def _resolve_catch(heuristic: tuple[str | None, int | None, str | None],
-                   score_before: int | None, score_after: int | None
-                   ) -> tuple[str | None, int | None, str | None]:
-    """Final (landed_kind, made, detect_source) for a cast.
-
-    The PTS score DELTA is the game's own count, used to rescue / correct the
-    bobber-disappearance / eel-absence heuristic (#58/#63). `heuristic` is the
-    (kind, made, source) detection produced (made None when the cast wasn't
-    measured). The two reads are trusted ASYMMETRICALLY:
-
-    - delta > 0 (a known fish value): AUTHORITATIVE catch — the score rose, so
-      something was caught; this is the rescue for far-cast / eel catches that
-      never settle a measurable bobber.
-    - delta == 0 (a clean miss): the counter can lag the catch by an animation
-      frame, so a zero read right after the landing may be STALE. Don't let it
-      veto a catch the bobber/eel heuristic positively confirmed (that would
-      fabricate a miss and reset the streak — the dangerous failure). Trust the
-      zero as a miss only when the heuristic did NOT confirm a catch.
-    - a None read (uncaptured digit / unreadable) or an ambiguous delta leaves
-      the heuristic verdict in place.
-    """
-    _h_kind, h_made, _h_source = heuristic
-    delta_catch = kind_from_delta(score_before, score_after)
-    if delta_catch is None:
-        return heuristic
-    kind, _delta = delta_catch
-    if kind != "miss":
-        return (kind, 1, "score")          # delta>0: the score rose -> caught
-    if h_made == 1:
-        return heuristic                   # don't let a stale zero veto a catch
-    return ("miss", 0, "score")            # zero confirms / records the miss
-
-
 def _landing_from_detections(dets, stable_px: int = LANDING_STABLE_PX,
                              min_dets: int = MIN_LANDING_DETECTIONS):
     """The landing from a list of (x, y, frame) lure sightings: the entry at the
@@ -438,28 +258,539 @@ def _explore_charge(model, origin_x, mines, fish, tries=6):
     return c
 
 
-def _sample_fish_velocity(win_left, win_top, play, bar, kind, seed_x,
-                          n=LEAD_SAMPLES, dt=LEAD_SAMPLE_DT_S):
-    """Track one fish over a few quick polls to estimate its slide velocity for
-    the moving-target lead. Returns ``([(monotonic_t, x), ...], latest_x)``: the
-    first sample is seeded from the caller's decision-frame detection, then n-1
-    more are taken `dt` apart. Stops early if the fish drops out — a gap would
-    fake a large velocity, so the buffer is kept contiguous. IO only; the robust
-    velocity fit is cast_model.theil_sen_velocity. Used for both A/B arms (matched
-    latency); the samples are grabbed BEFORE the cast decision, so the closed-loop
-    cast isn't biased and nothing is written between the decision and the hold."""
-    samples = [(time.monotonic(), float(seed_x))]
-    latest = seed_x
-    for _ in range(n - 1):
-        time.sleep(dt)
-        crop = grab_region(win_left + play["left"], win_top + play["top"],
-                           play["width"], play["height"])
-        same = [f for f in find_fish(crop, bar=bar) if f["kind"] == kind]
-        if not same:
-            break              # dropped the fish -> keep the buffer contiguous
-        latest = min(same, key=lambda f: abs(f["x"] - latest))["x"]
-        samples.append((time.monotonic(), float(latest)))
-    return samples, latest
+@dataclass
+class Lead:
+    """Moving-target lead telemetry, named as its casts columns (defaults = no lead)."""
+    arm_fish_vx_px_s: float | None = None
+    lead_time_s: float | None = None
+    lead_px_intended: float | None = None
+    lead_px_effective: float = 0.0
+    lead_clamped: int = 0
+    lead_clamp_reason: str | None = None
+    lead_n_samples: int | None = None
+
+
+@dataclass
+class Cast:
+    """One cast, filled in as it is aimed and released."""
+    fish: list[dict]
+    mines: list[dict]
+    origin_x: int
+    origin_y: int
+    aim_mode: str = "explore"
+    target: dict | None = None
+    target_charge: int = 0
+    lead: Lead = field(default_factory=Lead)
+    fired_at: str = ""
+    full_before: np.ndarray | None = None
+    score_before: int | None = None
+    charge: int = 0
+    hold_ms: int = 0
+
+
+@dataclass
+class Outcome:
+    """What a released cast did, named as its casts columns. None = not measured."""
+    charge_level: int | None
+    score_after: int | None
+    landed_x: int | None = None
+    landed_y: int | None = None
+    landed_dist_px: int | None = None
+    landed_kind: str | None = None
+    points: int | None = None
+    made: int | None = None
+    catch_dx: int | None = None
+    catch_dy: int | None = None
+    detect_source: str | None = None
+
+
+@dataclass
+class FishingRun:
+    """One run of the bot: the state its steps share, and the steps."""
+    db: sqlite3.Connection
+    session_started: str
+    code_commit: str | None
+    model: CastModel | None
+    frames_dir: Path | None = None    # where --save-frames writes
+    n_casts: int = 0
+    n_not_ready: int = 0
+    points_total: int = 0
+    max_streak: int = 0
+    end_reason: str = "process_exit"
+    streak: int = 0
+    charge_attempt: int = 0   # every charge_and_release call (ready or not) — frame tag
+    game_running: bool = False        # confirmed active: the cast bar is present
+    start_attempts: int = 0          # consecutive PLAY GAME clicks with no game started
+    last_start_click: float = 0.0
+    last_active_time: float = 0.0   # wall-clock the cast bar was last seen
+    no_fish_since: float | None = None  # wall-clock the bar went fish-less (None = fish seen) (#72)
+    nofish_warned: bool = False
+    last_nofish_save: float = 0.0
+    clipped_notified: bool = False  # warned once that the bar is cut off at the screen edge
+    # This tick's window bounds, cast bar (full-window coords), play crop, and
+    # the bar's position within that crop.
+    win: tuple[int, int, int, int] = (0, 0, 0, 0)
+    bar_full: tuple[int, int, int, int] = (0, 0, 0, 0)
+    play: dict = field(default_factory=dict)
+    bar: tuple[int, int, int, int] = (0, 0, 0, 0)
+
+    def _grab_play(self) -> np.ndarray:
+        return grab_region(self.win[0] + self.play["left"], self.win[1] + self.play["top"],
+                           self.play["width"], self.play["height"])
+
+    def handle_no_bar(self, full) -> bool:
+        """No cast bar on screen: start the minigame, or wait. True when the run is over."""
+        if not self.game_running:
+            # --- Startup: click the PLAY GAME prompt (like catching/mining).
+            # The prompt sits above the player; match it on the full window.
+            btn = find_play_button(full)
+            if btn is not None and time.time() - self.last_start_click >= START_CLICK_COOLDOWN_S:
+                return self._click_start(btn)
+            # No prompt and no bar yet — the minigame is loading; wait.
+        # Was playing and the bar vanished -> the attempt ended. STOP (one
+        # game per run, like catching — no auto-replay).
+        elif time.time() - self.last_active_time > BAR_GONE_GAMEOVER_S:
+            self.end_reason = "game_over"
+            print(f"Cast bar gone {BAR_GONE_GAMEOVER_S:.0f}s — minigame over. "
+                  f"Casts={self.n_casts} points={self.points_total}.")
+            return True
+        time.sleep(POLL_INTERVAL)
+        return False
+
+    def _click_start(self, btn) -> bool:
+        """Click PLAY GAME; True (run over) once the attempts are used up."""
+        if self.start_attempts >= MAX_START_ATTEMPTS:
+            self.end_reason = "no_start"
+            print(f"Clicked PLAY GAME {self.start_attempts}x with no minigame "
+                  f"starting — giving up.")
+            return True
+        bx, by = btn
+        self.start_attempts += 1
+        self.last_start_click = time.time()
+        print(f"PLAY GAME at ({bx},{by}) — starting minigame "
+              f"(attempt {self.start_attempts}/{MAX_START_ATTEMPTS}).")
+        click(self.win[0] + bx, self.win[1] + by)
+        return False
+
+    def anchor_play_crop(self, full, bar_full) -> np.ndarray:
+        """Take this tick's play crop from the cast bar; returns the crop's pixels."""
+        # --- Cast bar present: the minigame is active. Anchor a dynamic play
+        # crop to the detected bar so everything downstream (fish, origin, score,
+        # charge, landing) is player-position-independent. `frame` is a slice of
+        # the full window; `bar` is the bar's position within it. ---
+        win_w, win_h = self.win[2:]
+        self.bar_full = bar_full
+        self.play, self.bar = play, bar = _play_crop_from_bar(bar_full, win_w, win_h)
+        frame = full[play["top"]:play["top"] + play["height"],
+                     play["left"]:play["left"] + play["width"]].copy()
+        if not self.game_running:
+            self.game_running = True
+            print(f"Minigame active (cast bar at {bar}) — casting.")
+        self.last_active_time = time.time()
+        # Corner cut-off (game bug): the board doesn't fully render in the right
+        # corner, so the cast bar is clipped at the window's right edge. The bot
+        # plays the visible (left) portion — origin/charge/score are intact — but
+        # the far right is missing, so warn once (reposition for the full board).
+        if not self.clipped_notified and bar_full[0] + bar_full[2] >= win_w - BAR_CLIP_MARGIN:
+            self.clipped_notified = True
+            print(f"NOTE: cast bar is cut off at the screen's right edge "
+                  f"(width {bar_full[2]}px vs ~304 full) — the board is incomplete "
+                  f"(corner cut-off bug). Playing the visible portion; move away "
+                  f"from the corner for the full board.")
+        return frame
+
+    def game_over_shown(self, frame) -> bool:
+        is_over, go_conf = find_game_over(frame)
+        if is_over:
+            self.end_reason = "game_over"
+            print(f"Game over detected (conf={go_conf:.2f}). "
+                  f"Casts={self.n_casts} points={self.points_total}.")
+        return is_over
+
+    def wait_for_fish(self, full) -> None:
+        # Bar present but no fish this poll. A brief gap is normal (between
+        # spawns / a detection blink), but a SUSTAINED stretch means the
+        # detector can't see this area's fish (a new biome shifts the scenery
+        # behind the overlay). Without this the bot spins here SILENTLY forever
+        # and --save-frames captures nothing (frames only save post-cast), so
+        # the miss is undiagnosable. Warn once it persists + dump the no-fish
+        # frame periodically with --save-frames (#72).
+        now = time.time()
+        if self.no_fish_since is None:
+            self.no_fish_since = now
+        stuck_s = now - self.no_fish_since
+        if stuck_s > NO_FISH_WARN_S and not self.nofish_warned:
+            print(f"cast bar present but NO FISH detected for {stuck_s:.0f}s — "
+                  f"the detector likely can't see this area's fish. Bot is "
+                  f"waiting, not frozen. Re-run with --save-frames (or use "
+                  f"fishing-observe) to capture the scene for detector tuning.")
+            self.nofish_warned = True
+        if self.frames_dir is not None and now - self.last_nofish_save > NO_FISH_SAVE_EVERY_S:
+            save_frame(self.frames_dir / f"nofish_{datetime.now():%H%M%S}_{int(stuck_s)}s.png", full)
+            self.last_nofish_save = now
+        time.sleep(POLL_INTERVAL)
+
+    def play_cast(self, fish, mines) -> None:
+        """One cast, from picking the target to logging what it caught."""
+        self.no_fish_since = None     # fish back -> re-arm the warning for a later stretch
+        self.nofish_warned = False
+        cast = Cast(fish, mines, *_cast_origin(self.play, self.bar))
+        self._aim(cast)
+        if not self._hold_and_release(cast):
+            return
+        self.n_casts += 1
+        row_id = self._log_release(cast)
+
+        # Locate the bobber landing (max-x poll) to classify the hit and supply
+        # landed_dist (the charge->distance model's training target). The cast
+        # power is `charge` from the release above — the robust, in-crop signal.
+        lure, post, pre_frame = self._measure_landing()
+
+        # PTS score AFTER the landing — read immediately to minimise the lag
+        # between the catch (score ticks when the fish vanishes at landing) and
+        # the read. score_after - score_before is the ground-truth catch below.
+        full_after = grab_region(*self.win)
+        out = Outcome(charge_level=cast.charge or None,
+                      score_after=read_score(full_after, self.bar_full))
+        vanished = self._judge_landing(cast, out, lure, post, pre_frame)
+        self._credit_catch(out, cast.score_before, vanished)
+        set_outcome(self.db, row_id, **vars(out))
+        self._save_score_crop("before", cast.full_before, cast.score_before)
+        self._save_score_crop("after", full_after, out.score_after)
+        random_delay(int(CAST_COOLDOWN_S * 1000), int(CAST_COOLDOWN_S * 1000) + 200)
+
+    def _aim(self, cast: Cast) -> None:
+        """Choose what to cast at and the charge level to release at."""
+        model = self.model
+        if model is None or (self.n_casts + 1) % EXPLORE_EVERY_N == 0:
+            cast.target_charge = _explore_charge(model, cast.origin_x, cast.mines, cast.fish)
+            return
+        cast.target = choose_target(cast.fish, model, cast.origin_x)
+        if cast.target is not None:
+            self._aim_at_target(cast)
+            return
+        # All detected fish are out of the model's reach — typically too
+        # CLOSE to the dock (below the ~69px reach floor). Aim SHORT at the
+        # nearest one, extrapolating the charge down to EXPLORE_CHARGE_MIN,
+        # rather than a random far explore that flings the lure past them
+        # into a mine (#58). The cast lands near the dock either way, so
+        # it's safe even where the linear fit drifts at low charge; the
+        # score delta records a catch if it lands. (Exploration's lowered
+        # MIN extends the reach floor down so these become true model casts.)
+        cast.aim_mode = "nearest"
+        cast.target = nearest_fish_target(cast.fish, cast.origin_x)
+        cast.target_charge = charge_for_distance(
+            model, cast.target["target_dist"], min_charge=EXPLORE_CHARGE_MIN)
+
+    def _aim_at_target(self, cast: Cast) -> None:
+        """Model aim at cast.target, leading its slide on the lead arm."""
+        # The targets slide, so the decision-time x is stale by landing.
+        # For a SINGLE fish, sample its velocity over a few quick polls
+        # and refresh the target x (both A/B arms — matched latency).
+        lead_vx = None
+        if len(cast.fish) == 1:
+            samples, latest = self._sample_fish_velocity(cast.target["kind"], cast.target["x"])
+            lead_vx = theil_sen_velocity(samples)
+            cast.lead.lead_n_samples = len(samples)
+            cast.lead.arm_fish_vx_px_s = lead_vx
+            cast.target = {**cast.target, "x": latest,
+                           "target_dist": abs(latest - cast.origin_x)}
+        dist = cast.target["target_dist"]
+        # Parity A/B: lead the slide on even casts (model_lead), hold the
+        # un-led aim on odd (model_nolead), so the two accumulate under
+        # matched conditions — promote off the A/B only on disjoint-CI
+        # evidence (#48). Only the lead arm applies the velocity.
+        lead_arm = self.n_casts % 2 == 0
+        cast.aim_mode = "model_lead" if lead_arm else "model_nolead"
+        if lead_arm and lead_vx is not None:
+            led_dist, lead_px, reason = lead_fish_dist(
+                dist, lead_vx, LEAD_TIME_FALLBACK_S, *self.model.reach_px())
+            # Re-check mine-avoidance at the LED landing — leading moves it
+            # off the fish's cell, so 'aimed at a fish = safe' no longer
+            # holds; drop the lead (aim at the fish) on a mine-only spot.
+            if lands_on_mine_only(cast.origin_x + led_dist, cast.mines, cast.fish):
+                led_dist, lead_px = dist, 0.0
+                reason = "mine"   # lead dropped: led onto a mine
+            dist = led_dist
+            cast.lead.lead_time_s = LEAD_TIME_FALLBACK_S
+            cast.lead.lead_px_intended = lead_vx * LEAD_TIME_FALLBACK_S or None
+            cast.lead.lead_px_effective = lead_px
+            cast.lead.lead_clamped = 1 if reason else 0
+            cast.lead.lead_clamp_reason = reason or None
+        cast.target_charge = charge_for_distance(self.model, dist)
+
+    def _sample_fish_velocity(self, kind, seed_x):
+        """Track one fish over a few quick polls to estimate its slide velocity for
+        the moving-target lead. Returns ``([(monotonic_t, x), ...], latest_x)``: the
+        first sample is seeded from the caller's decision-frame detection, then
+        LEAD_SAMPLES-1 more are taken LEAD_SAMPLE_DT_S apart. Stops early if the fish
+        drops out — a gap would fake a large velocity, so the buffer is kept
+        contiguous. IO only; the robust
+        velocity fit is cast_model.theil_sen_velocity. Used for both A/B arms (matched
+        latency); the samples are grabbed BEFORE the cast decision, so the closed-loop
+        cast isn't biased and nothing is written between the decision and the hold."""
+        samples = [(time.monotonic(), float(seed_x))]
+        latest = seed_x
+        for _ in range(LEAD_SAMPLES - 1):
+            time.sleep(LEAD_SAMPLE_DT_S)
+            same = [f for f in find_fish(self._grab_play(), bar=self.bar) if f["kind"] == kind]
+            if not same:
+                break              # dropped the fish -> keep the buffer contiguous
+            latest = min(same, key=lambda f: abs(f["x"] - latest))["x"]
+            samples.append((time.monotonic(), float(latest)))
+        return samples, latest
+
+    def _hold_and_release(self, cast: Cast) -> bool:
+        """Fire the cast. False when the rod wasn't ready, so nothing was cast."""
+        # Closed-loop cast: hold while polling the charge bar, release at
+        # target_charge. The cast distance is set by the charge level we release
+        # at (not where the click lands), so there's no sampled-then-stale
+        # latency to fight as in the click-timing games — but no disk writes go
+        # between the decision and the hold. The read_charge closure grabs the
+        # play crop and reads the left-edge fill each poll.
+        cast.fired_at = datetime.now().isoformat(timespec="milliseconds")
+        cx = self.win[0] + self.play["left"] + self.play["width"] // 2
+        cy = self.win[1] + self.play["top"] + self.play["height"] // 2
+
+        # PTS score BEFORE the cast — the authoritative catch signal (the game's
+        # own count). Full window, anchored to the cast bar. Closed-loop timing
+        # isn't biased by a pre-hold read (the cast power is the release fill, not
+        # a sampled instant), so this sits safely before the hold. None until the
+        # digits are captured / on an unreadable frame -> the delta falls back to
+        # the bobber-disappearance heuristic below (#58/#63). The crop is saved
+        # AFTER the cast (deferred disk write — never between decision and hold).
+        cast.full_before = grab_region(*self.win)
+        cast.score_before = read_score(cast.full_before, self.bar_full)
+
+        # The LIVE charge meter is a vertical red thermometer LEFT of the cast
+        # bar (find_charge_fill), read from the FULL window anchored to the cast
+        # bar in full-window coords (the play crop's x<10 misses it entirely —
+        # the thermometer renders left of the crop, #58). The closure tracks the
+        # PEAK fill (and dumps each poll's full frame with --save-frames).
+        self.charge_attempt += 1
+        fills: list[int] = []
+        held: list[tuple[np.ndarray, int]] = []    # first + last (frame, fill)
+
+        def _read_charge():
+            # Fast poll: grab + read only. NO per-poll frame SAVE — writing a
+            # full-window PNG each poll stalled the loop ~40ms and the fast-
+            # rising bar overshot the target by 20+ (run 11). Under --save-frames
+            # we only KEEP a reference to the first + last hold frame (no copy, no
+            # disk in the loop) and write them AFTER release — diagnostic data for
+            # the charge-reader redo (#83), which needs the rising/reeling states
+            # the static captures miss.
+            full = grab_region(*self.win)
+            c = find_charge_fill(full, self.bar_full)
+            fills.append(c)
+            if self.frames_dir is not None:
+                held[1:] = [(full, c)]
+            return c
+
+        hold_t0 = time.monotonic()
+        cast.charge, ready = charge_and_release(
+            cx, cy, cast.target_charge, _read_charge,
+            poll_s=CHARGE_POLL_S, ready_grace_s=CHARGE_READY_GRACE_S,
+            max_hold_s=CHARGE_MAX_HOLD_S)
+        # Measured closed-loop hold (the data to fit the lead's decision->landing
+        # time and replace LEAD_TIME_FALLBACK_S; hold_ms was logged None before).
+        cast.hold_ms = round((time.monotonic() - hold_t0) * 1000)
+
+        if held:
+            self._save_hold_frames(held, cast.charge, ready)
+        if not ready:
+            # Rod not ready: the fill never crossed the floor within the grace
+            # (previous lure still reeling, OR the bar didn't start charging in
+            # time). Skip the cast — don't log/count it — and retry after a beat.
+            # The peak/polls report makes the not-charging vs not-ready split
+            # visible without needing the saved frames.
+            self.n_not_ready += 1
+            print(f"rod not ready: peak charge {max(fills)} over "
+                  f"{len(fills)} polls / {CHARGE_READY_GRACE_S}s — waiting")
+            time.sleep(NOT_READY_RETRY_S)
+        return ready
+
+    def _save_hold_frames(self, held, charge: int, ready: bool) -> None:
+        # Diagnostic (--save-frames only): the hold's first + last full frame,
+        # named with the charge each read and whether the rod was ready — to
+        # debug find_charge_fill on the reeling/rising states static captures
+        # miss (#83 redo). Written here, after release, so the poll loop never
+        # stalls (the per-poll save caused the run-11 overshoot).
+        (ff, fc), (lf, lc) = held[0], held[-1]
+        rtag = "rdy" if ready else "notrdy"
+        tag = f"charge{self.charge_attempt:03d}"
+        save_frame(self.frames_dir / f"{tag}_first_c{fc}_{rtag}.png", ff)
+        save_frame(self.frames_dir / f"{tag}_last_c{lc}_rel{charge}_{rtag}.png", lf)
+
+    def _log_release(self, cast: Cast) -> int:
+        """Print and log the cast just released; returns its DB row id."""
+        target = cast.target
+        tag = (f"{target['kind']}@{target['target_dist']}px" if target else "explore")
+        print(f"cast #{self.n_casts} charge={cast.charge} (aim {cast.target_charge}) "
+              f"[{cast.aim_mode}] -> {tag} "
+              f"(fish={len(cast.fish)} mines={len(cast.mines)} streak={self.streak})")
+        return log_cast(
+            self.db,
+            session_started=self.session_started,
+            attempt_idx=1,
+            cast_idx=self.n_casts,
+            fired_at=cast.fired_at,
+            hold_ms=cast.hold_ms,   # measured closed-loop hold (for the lead time fit)
+            aim_mode=cast.aim_mode,
+            cast_origin_x=cast.origin_x,
+            cast_origin_y=cast.origin_y,
+            target_kind=(target["kind"] if target else "explore"),
+            target_x=(target["x"] if target else None),
+            target_dist_px=(target["target_dist"] if target else None),
+            target_charge_level=cast.target_charge,
+            predicted_dist_px=(int(distance_for_charge(self.model, cast.target_charge))
+                               if self.model else None),
+            streak_before=self.streak,
+            n_fish=len(cast.fish),
+            n_mines=len(cast.mines),
+            window_w=self.win[2],
+            window_h=self.win[3],
+            # The cast bar's FULL-WINDOW position (the player's area). Everything
+            # anchors to it — the score crop, charge thermometer, cast origin — and
+            # those non-fish readers read over the scenery BEHIND it, so a failure
+            # is position-dependent (same biome, different area; #82/#83). cast_origin_x
+            # is only crop-relative (~55), so this is the missing screen-position state.
+            bar_screen_x=self.bar_full[0],
+            bar_screen_y=self.bar_full[1],
+            score_before=cast.score_before,
+            **vars(cast.lead),
+            code_commit=self.code_commit,
+            source="bot",
+        )
+
+    def _measure_landing(self):
+        """Poll find_lure after a cast and return (landed (x, y), frame): the
+        bobber's FARTHEST x = the landing (it reels in after landing, so max-x is
+        the landing, not the settled/retracted read). Exits early once the bobber
+        retracts past the max or vanishes after being seen, keeping the grab count
+        low. (None, None) if never seen (cast landed off the play region).
+
+        The cast power is the charge bar (returned by charge_and_release at
+        release), not measured here — this poll only locates the bobber to classify
+        the hit and supply landed_dist as the model's training target.
+
+        The landing is trusted only if the lure SETTLED (MIN_LANDING_DETECTIONS
+        sightings near the farthest x); a single flicker returns (None, None, ...) so
+        it isn't logged (#58).
+
+        Returns (landing (x, y), landed_frame, pre_frame). `pre_frame` is the last
+        frame BEFORE the lure first appears — the catch test compares the fish there
+        (about to be caught) against the landed frame, since a caught fish DISAPPEARS
+        (a fish present at the landing post-cast means it was NOT caught, #58).
+
+        When frames_dir is set (--save-frames), every poll frame is saved with the
+        find_lure x (or NA) in the name — for debugging which moment the landing
+        read latches onto (#58)."""
+        dets: list[tuple[int, int, "object"]] = []   # all (x, y, frame) sightings
+        pre_frame = None             # most recent frame before the lure appears
+        deadline = time.time() + CAST_SETTLE_S
+        j = 0
+        while time.time() < deadline:
+            post = self._grab_play()
+            lure = find_lure(post)
+            if self.frames_dir is not None:
+                lx = lure[0] if lure is not None else "NA"
+                save_frame(self.frames_dir / f"cast{self.n_casts:02d}_p{j:02d}_x{lx}.png", post)
+            j += 1
+            if lure is not None:
+                dets.append((lure[0], lure[1], post))
+                if lure[0] < max(d[0] for d in dets) - LANDING_RETRACT_PX:
+                    break              # reeling in past the landing -> done
+            elif dets:
+                break                  # bobber vanished after landing -> done
+            else:
+                pre_frame = post       # not seen yet -> keep as the pre-catch frame
+            time.sleep(LANDING_POLL_S)
+        landing = _landing_from_detections(dets)
+        if landing is None:
+            return None, None, pre_frame
+        return (landing[0], landing[1]), landing[2], pre_frame
+
+    def _judge_landing(self, cast: Cast, out: Outcome, lure, post, pre_frame):
+        """Fill in where the cast landed and what the fish on the bar say it
+        caught. Returns the fish that vanished there (None without a landing)."""
+        if lure is not None:
+            out.landed_x, out.landed_y = lure
+            # Catch = a fish near the landing JUST BEFORE the lure arrives is gone
+            # after it lands (a caught fish vanishes); a fish still there = miss.
+            pre_fish = find_fish(pre_frame, bar=self.bar) if pre_frame is not None else []
+            post_fish = find_fish(post, bar=self.bar)
+            out.landed_kind, out.made = _classify_catch(
+                pre_fish, post_fish, out.landed_x, CATCH_RADIUS)
+            out.detect_source = "landing"
+            out.landed_dist_px = abs(out.landed_x - cast.origin_x)
+            # Catch-geometry telemetry: lure offset to the nearest pre-cast fish
+            # (lure - fish). made doesn't track the x gap alone, so log dx AND dy.
+            nearest = min(pre_fish, key=lambda f: abs(f["x"] - out.landed_x), default=None)
+            if nearest is not None:
+                out.catch_dx = out.landed_x - nearest["x"]
+                out.catch_dy = out.landed_y - nearest["y"]
+            return vanished_fish(pre_fish, post_fish, out.landed_x, CATCH_RADIUS, SLIDE_BUDGET_PX)
+        if cast.target is not None and cast.target["kind"] == "eel":
+            # Far eel casts often don't settle a measurable bobber, so the
+            # landing-based test never runs and the catch goes unrecorded (run
+            # 19 caught 2 eels logged as nothing). But an eel (<=1 on the bar,
+            # and the cast aimed right at it) is caught if it's GONE from the bar
+            # afterward — check that directly (#63).
+            after = self._grab_play()
+            if find_eel(after, bar=find_cast_bar(after)) is None:
+                out.landed_kind, out.made, out.landed_x = "eel", 1, cast.target["x"]
+                out.detect_source = "eel_absence"
+        return None
+
+    def _credit_catch(self, out: Outcome, score_before, vanished) -> None:
+        """Settle the outcome against the PTS score; update the points and the streak."""
+        # The score delta overrides the bobber/eel heuristic when it's readable
+        # (see _resolve_catch) — the game's own count, authoritative.
+        out.landed_kind, out.made, out.detect_source = _resolve_catch(
+            (out.landed_kind, out.made, out.detect_source), score_before, out.score_after)
+        if not out.made:
+            if out.made == 0:
+                self.streak = 0          # a measured miss breaks the streak
+            # made is None (the cast wasn't measured) -> streak unchanged
+            return
+        # Points: the score DELTA is the game's own count, so it's the truth
+        # even for a converged multi-catch (landed_kind 'multi'/'eel+squid' has
+        # no single FISH_VALUE — its points are the delta). The heuristic paths
+        # fall back to the kind's value.
+        by_score = out.detect_source == "score"
+        out.points = (out.score_after - score_before if by_score
+                      else FISH_VALUE.get(out.landed_kind, 0))
+        self.points_total += out.points
+
+        # Attribute the catch's KIND(s) and per-fish COUNT from the fish that
+        # vanished near the landing, cross-checked against the score delta — what
+        # the delta alone can't tell (a +2 is a lone eel OR two greens; a +5
+        # 'multi' is eel+squid). Refines only the cosmetic landed_kind label and
+        # the per-fish streak count (#66/#70); points + made already come from the
+        # authoritative delta. Only on a delta-confirmed catch with a MEASURED
+        # landing (vanished set) — far-cast rescues keep the delta guess + a +1
+        # streak (the cross-check can't run with no fish frames).
+        n_caught = 1
+        if by_score and vanished is not None:
+            label, count = attribute_catch(vanished, out.points)
+            if label is not None:
+                out.landed_kind = label     # 'eel+squid' etc. (was the opaque 'multi')
+                n_caught = count
+        # Streak: advance by the NUMBER OF FISH caught (the game counts per
+        # fish, so a converged multi-catch is +2/+3, not +1; n_caught from the
+        # vanished-fish attribution, 1 when unmeasured, #70) — except a Whale
+        # resets to 1 (wiki). _streak_after handles both, incl. a converged
+        # label that contains a whale.
+        self.streak = _streak_after(self.streak, out.landed_kind, n_caught)
+        self.max_streak = max(self.max_streak, self.streak)
+
+    def _save_score_crop(self, when: str, full, score) -> None:
+        # Deferred debug saves of the before/after PTS crops (never between the
+        # fire decision and the hold). --save-frames feeds fishing-capture-digits
+        # to grow the digit-template library (the score climbs 0->9 across casts).
+        crop = score_crop(full, self.bar_full) if self.frames_dir is not None else None
+        if crop is not None:
+            save_frame(self.frames_dir / f"score_c{self.n_casts:02d}_{when}_r{score}.png", crop)
 
 
 def run():
@@ -495,16 +826,14 @@ def run():
                   f"charge {model.charge_min}-{model.charge_max} reaches "
                   f"{lo:.0f}-{hi:.0f} px")
         started_at = time.time()
-        stats = {"n_casts": 0, "n_not_ready": 0, "points_total": 0,
-                 "max_streak": 0, "end_reason": "process_exit"}
+        bot = FishingRun(db, session_started, code_commit, model)
         try:
-            _run_inner(session_started, db, code_commit, model, stats,
-                       save_frames=save_frames)
+            _run_inner(bot, save_frames)
         except KeyboardInterrupt:
-            stats["end_reason"] = "keyboard_interrupt"
+            bot.end_reason = "keyboard_interrupt"
             raise
         except Exception as e:  # FailSafeException (corner-slam) and any crash
-            stats["end_reason"] = type(e).__name__
+            bot.end_reason = type(e).__name__
             raise
         finally:
             log_run(
@@ -512,12 +841,12 @@ def run():
                 session_started=session_started,
                 attempt_idx=1,
                 ended_at=datetime.now().isoformat(timespec="seconds"),
-                n_casts=stats["n_casts"],
-                n_not_ready=stats["n_not_ready"],
-                points_total=stats["points_total"] or None,
-                max_streak=stats["max_streak"],
+                n_casts=bot.n_casts,
+                n_not_ready=bot.n_not_ready,
+                points_total=bot.points_total or None,
+                max_streak=bot.max_streak,
                 duration_s=round(time.time() - started_at, 1),
-                end_reason=stats["end_reason"],
+                end_reason=bot.end_reason,
                 code_commit=code_commit,
             )
             db.close()
@@ -528,32 +857,21 @@ def run():
             )
 
 
-def _run_inner(session_started, db, code_commit, model, stats, save_frames=False):
+def _run_inner(bot: FishingRun, save_frames: bool) -> None:
     print(f"Fishing bot starting — tracking window {WINDOW_TITLE!r}. "
           f"Move mouse to a corner to abort.")
     time.sleep(2)
 
-    frames_dir = None
     if save_frames:
         stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        frames_dir = _HERE / "assets" / "captures" / f"botrun_{stamp}"
-        frames_dir.mkdir(parents=True, exist_ok=True)
-        print(f"Saving cast frames to {frames_dir} (--save-frames)")
+        bot.frames_dir = _HERE / "assets" / "captures" / f"botrun_{stamp}"
+        bot.frames_dir.mkdir(parents=True, exist_ok=True)
+        print(f"Saving cast frames to {bot.frames_dir} (--save-frames)")
 
-    game_running = False        # confirmed active: the cast bar is present
-    start_attempts = 0          # consecutive PLAY GAME clicks with no game started
-    last_start_click = 0.0
-    last_active_time = time.time()   # wall-clock the cast bar was last seen
-    streak = 0
-    charge_attempt = 0   # every charge_and_release call (ready or not) — frame tag
-    no_fish_since = None  # wall-clock the bar went fish-less (None = fish seen) (#72)
-    nofish_warned = False
-    last_nofish_save = 0.0
-    clipped_notified = False  # warned once that the bar is cut off at the screen edge
     while True:
         check_failsafe()
         try:
-            win_left, win_top, win_w, win_h = get_bounds(WINDOW_TITLE)
+            bot.win = get_bounds(WINDOW_TITLE)
         except WindowNotFoundError as e:
             print(e)
             time.sleep(1)
@@ -564,405 +882,25 @@ def _run_inner(session_started, db, code_commit, model, stats, save_frames=False
         # differently — breaking the charge/score/origin anchored to it, #58). The
         # bar is the 'minigame active' signal: it only exists during play (a
         # colour count would false-trigger on the entry scene).
-        full = grab_region(win_left, win_top, win_w, win_h)
+        full = grab_region(*bot.win)
         bar_full = find_cast_bar(full)
-
         if bar_full is None:
-            if not game_running:
-                # --- Startup: click the PLAY GAME prompt (like catching/mining).
-                # The prompt sits above the player; match it on the full window.
-                btn = find_play_button(full)
-                if btn is not None:
-                    if time.time() - last_start_click < START_CLICK_COOLDOWN_S:
-                        time.sleep(POLL_INTERVAL)
-                        continue
-                    if start_attempts >= MAX_START_ATTEMPTS:
-                        stats["end_reason"] = "no_start"
-                        print(f"Clicked PLAY GAME {start_attempts}x with no minigame "
-                              f"starting — giving up.")
-                        return
-                    bx, by = btn
-                    start_attempts += 1
-                    last_start_click = time.time()
-                    print(f"PLAY GAME at ({bx},{by}) — starting minigame "
-                          f"(attempt {start_attempts}/{MAX_START_ATTEMPTS}).")
-                    click(win_left + bx, win_top + by)
-                    continue
-                # No prompt and no bar yet — the minigame is loading; wait.
-                time.sleep(POLL_INTERVAL)
-                continue
-            # Was playing and the bar vanished -> the attempt ended. STOP (one
-            # game per run, like catching — no auto-replay).
-            if time.time() - last_active_time > BAR_GONE_GAMEOVER_S:
-                stats["end_reason"] = "game_over"
-                print(f"Cast bar gone {BAR_GONE_GAMEOVER_S:.0f}s — minigame over. "
-                      f"Casts={stats['n_casts']} points={stats['points_total']}.")
+            if bot.handle_no_bar(full):
                 return
-            time.sleep(POLL_INTERVAL)
             continue
 
-        # --- Cast bar present: the minigame is active. Anchor a dynamic play
-        # crop to the detected bar so everything downstream (fish, origin, score,
-        # charge, landing) is player-position-independent. `frame` is a slice of
-        # the full window; `bar` is the bar's position within it. ---
-        play, bar = _play_crop_from_bar(bar_full, win_w, win_h)
-        frame = full[play["top"]:play["top"] + play["height"],
-                     play["left"]:play["left"] + play["width"]].copy()
-        if not game_running:
-            game_running = True
-            print(f"Minigame active (cast bar at {bar}) — casting.")
-        last_active_time = time.time()
-        # Corner cut-off (game bug): the board doesn't fully render in the right
-        # corner, so the cast bar is clipped at the window's right edge. The bot
-        # plays the visible (left) portion — origin/charge/score are intact — but
-        # the far right is missing, so warn once (reposition for the full board).
-        if not clipped_notified and bar_full[0] + bar_full[2] >= win_w - BAR_CLIP_MARGIN:
-            clipped_notified = True
-            print(f"NOTE: cast bar is cut off at the screen's right edge "
-                  f"(width {bar_full[2]}px vs ~304 full) — the board is incomplete "
-                  f"(corner cut-off bug). Playing the visible portion; move away "
-                  f"from the corner for the full board.")
-
-        is_over, go_conf = find_game_over(frame)
-        if is_over:
-            stats["end_reason"] = "game_over"
-            print(f"Game over detected (conf={go_conf:.2f}). "
-                  f"Casts={stats['n_casts']} points={stats['points_total']}.")
+        frame = bot.anchor_play_crop(full, bar_full)
+        if bot.game_over_shown(frame):
             return
 
         # Confine detection to the cast bar — over the raw frame the world
         # scenery (tan dock, shore plants) floods the colour masks (#63).
-        mines = find_mines(frame, bar=bar)
-        fish = find_fish(frame, bar=bar, mines=mines)
-        if not fish:
-            # Bar present but no fish this poll. A brief gap is normal (between
-            # spawns / a detection blink), but a SUSTAINED stretch means the
-            # detector can't see this area's fish (a new biome shifts the scenery
-            # behind the overlay). Without this the bot spins here SILENTLY forever
-            # and --save-frames captures nothing (frames only save post-cast), so
-            # the miss is undiagnosable. Warn once it persists + dump the no-fish
-            # frame periodically with --save-frames (#72).
-            now = time.time()
-            if no_fish_since is None:
-                no_fish_since = now
-            stuck_s = now - no_fish_since
-            if stuck_s > NO_FISH_WARN_S and not nofish_warned:
-                print(f"cast bar present but NO FISH detected for {stuck_s:.0f}s — "
-                      f"the detector likely can't see this area's fish. Bot is "
-                      f"waiting, not frozen. Re-run with --save-frames (or use "
-                      f"fishing-observe) to capture the scene for detector tuning.")
-                nofish_warned = True
-            if frames_dir is not None and now - last_nofish_save > NO_FISH_SAVE_EVERY_S:
-                save_frame(frames_dir / f"nofish_{datetime.now():%H%M%S}_{int(stuck_s)}s.png", full)
-                last_nofish_save = now
-            time.sleep(POLL_INTERVAL)
-            continue
-        no_fish_since = None     # fish back -> re-arm the warning for a later stretch
-        nofish_warned = False
-
-        origin_x, origin_y = _cast_origin(play, bar)
-        explore = model is None or (stats["n_casts"] + 1) % EXPLORE_EVERY_N == 0
-
-        # Moving-target lead telemetry (defaults = no lead).
-        lead_vx = lead_time_s = None
-        lead_px_int = lead_px_eff = 0.0
-        lead_clamped = lead_n = 0
-        lead_clamp_reason = None
-
-        if explore:
-            target_charge = _explore_charge(model, origin_x, mines, fish)
-            target, aim_mode = None, "explore"
+        mines = find_mines(frame, bar=bot.bar)
+        fish = find_fish(frame, bar=bot.bar, mines=mines)
+        if fish:
+            bot.play_cast(fish, mines)
         else:
-            target = choose_target(fish, model, origin_x)
-            if target is None:
-                # All detected fish are out of the model's reach — typically too
-                # CLOSE to the dock (below the ~69px reach floor). Aim SHORT at the
-                # nearest one, extrapolating the charge down to EXPLORE_CHARGE_MIN,
-                # rather than a random far explore that flings the lure past them
-                # into a mine (#58). The cast lands near the dock either way, so
-                # it's safe even where the linear fit drifts at low charge; the
-                # score delta records a catch if it lands. (Exploration's lowered
-                # MIN extends the reach floor down so these become true model casts.)
-                target = nearest_fish_target(fish, origin_x)
-                target_charge = charge_for_distance(
-                    model, target["target_dist"], min_charge=EXPLORE_CHARGE_MIN)
-                aim_mode = "nearest"
-            else:
-                # The targets slide, so the decision-time x is stale by landing.
-                # For a SINGLE fish, sample its velocity over a few quick polls
-                # and refresh the target x (both A/B arms — matched latency).
-                if len(fish) == 1:
-                    samples, latest = _sample_fish_velocity(
-                        win_left, win_top, play, bar, target["kind"], target["x"])
-                    lead_n = len(samples)
-                    lead_vx = theil_sen_velocity(samples)
-                    target = {**target, "x": latest,
-                              "target_dist": abs(latest - origin_x)}
-                base_dist = target["target_dist"]
-                # Parity A/B: lead the slide on even casts (model_lead), hold the
-                # un-led aim on odd (model_nolead), so the two accumulate under
-                # matched conditions — promote off the A/B only on disjoint-CI
-                # evidence (#48). Only the lead arm applies the velocity.
-                lead_arm = stats["n_casts"] % 2 == 0
-                if lead_arm and lead_vx is not None and model is not None:
-                    lead_time_s = LEAD_TIME_FALLBACK_S
-                    lo, hi = model.reach_px()
-                    led_dist, lead_px_eff, lead_clamp_reason = lead_fish_dist(
-                        base_dist, lead_vx, lead_time_s, lo, hi)
-                    lead_px_int = lead_vx * lead_time_s
-                    # Re-check mine-avoidance at the LED landing — leading moves it
-                    # off the fish's cell, so 'aimed at a fish = safe' no longer
-                    # holds; drop the lead (aim at the fish) on a mine-only spot.
-                    if lands_on_mine_only(origin_x + led_dist, mines, fish):
-                        led_dist, lead_px_eff = base_dist, 0.0
-                        lead_clamp_reason = "mine"   # lead dropped: led onto a mine
-                    lead_clamped = 1 if lead_clamp_reason else 0
-                    lead_clamp_reason = lead_clamp_reason or None
-                    target_charge = charge_for_distance(model, led_dist)
-                else:
-                    target_charge = charge_for_distance(model, base_dist)
-                aim_mode = "model_lead" if lead_arm else "model_nolead"
-        predicted = distance_for_charge(model, target_charge) if model else None
-
-        # Closed-loop cast: hold while polling the charge bar, release at
-        # target_charge. The cast distance is set by the charge level we release
-        # at (not where the click lands), so there's no sampled-then-stale
-        # latency to fight as in the click-timing games — but no disk writes go
-        # between the decision and the hold. The read_charge closure grabs the
-        # play crop and reads the left-edge fill each poll.
-        fired_at = datetime.now().isoformat(timespec="milliseconds")
-        cx = win_left + play["left"] + play["width"] // 2
-        cy = win_top + play["top"] + play["height"] // 2
-
-        # The LIVE charge meter is a vertical red thermometer LEFT of the cast
-        # bar (find_charge_fill), read from the FULL window anchored to the cast
-        # bar in full-window coords (the play crop's x<10 misses it entirely —
-        # the thermometer renders left of the crop, #58). The closure tracks the
-        # PEAK fill (and dumps each poll's full frame with --save-frames).
-        charge_attempt += 1
-        charge_dbg = {"peak": 0, "polls": 0, "attempt": charge_attempt}
-        cast_bar_full = (play["left"] + bar[0], play["top"] + bar[1], bar[2], bar[3])
-
-        # PTS score BEFORE the cast — the authoritative catch signal (the game's
-        # own count). Full window, anchored to the cast bar. Closed-loop timing
-        # isn't biased by a pre-hold read (the cast power is the release fill, not
-        # a sampled instant), so this sits safely before the hold. None until the
-        # digits are captured / on an unreadable frame -> the delta falls back to
-        # the bobber-disappearance heuristic below (#58/#63). The crop is saved
-        # AFTER the cast (deferred disk write — never between decision and hold).
-        full_before = grab_region(win_left, win_top, win_w, win_h)
-        score_before = read_score(full_before, cast_bar_full)
-
-        def _read_charge():
-            # Fast poll: grab + read only. NO per-poll frame SAVE — writing a
-            # full-window PNG each poll stalled the loop ~40ms and the fast-
-            # rising bar overshot the target by 20+ (run 11). Under --save-frames
-            # we only KEEP a reference to the first + last hold frame (no copy, no
-            # disk in the loop) and write them AFTER release — diagnostic data for
-            # the charge-reader redo (#83), which needs the rising/reeling states
-            # the static captures miss.
-            full = grab_region(win_left, win_top, win_w, win_h)
-            c = find_charge_fill(full, cast_bar_full)
-            charge_dbg["peak"] = max(charge_dbg["peak"], c)
-            charge_dbg["polls"] += 1
-            if frames_dir is not None:
-                if charge_dbg.get("first_frame") is None:
-                    charge_dbg["first_frame"] = (full, c)
-                charge_dbg["last_frame"] = (full, c)
-            return c
-
-        hold_t0 = time.monotonic()
-        charge, ready = charge_and_release(
-            cx, cy, target_charge, _read_charge,
-            poll_s=CHARGE_POLL_S, ready_grace_s=CHARGE_READY_GRACE_S,
-            max_hold_s=CHARGE_MAX_HOLD_S)
-        # Measured closed-loop hold (the data to fit the lead's decision->landing
-        # time and replace LEAD_TIME_FALLBACK_S; hold_ms was logged None before).
-        hold_ms = round((time.monotonic() - hold_t0) * 1000)
-
-        # Diagnostic (--save-frames only): the hold's first + last full frame,
-        # named with the charge each read and whether the rod was ready — to
-        # debug find_charge_fill on the reeling/rising states static captures
-        # miss (#83 redo). Written here, after release, so the poll loop never
-        # stalls (the per-poll save caused the run-11 overshoot).
-        if frames_dir is not None and charge_dbg.get("first_frame") is not None:
-            ff, fc = charge_dbg["first_frame"]
-            lf, lc = charge_dbg["last_frame"]
-            rtag = "rdy" if ready else "notrdy"
-            save_frame(frames_dir / f"charge{charge_attempt:03d}_first_c{fc}_{rtag}.png", ff)
-            save_frame(frames_dir / f"charge{charge_attempt:03d}_last_c{lc}_rel{charge}_{rtag}.png", lf)
-
-        if not ready:
-            # Rod not ready: the fill never crossed the floor within the grace
-            # (previous lure still reeling, OR the bar didn't start charging in
-            # time). Skip the cast — don't log/count it — and retry after a beat.
-            # The peak/polls report makes the not-charging vs not-ready split
-            # visible without needing the saved frames.
-            stats["n_not_ready"] += 1
-            print(f"rod not ready: peak charge {charge_dbg['peak']} over "
-                  f"{charge_dbg['polls']} polls / {CHARGE_READY_GRACE_S}s — waiting")
-            time.sleep(NOT_READY_RETRY_S)
-            continue
-        stats["n_casts"] += 1
-
-        tag = (f"{target['kind']}@{target['target_dist']}px" if target else "explore")
-        print(f"cast #{stats['n_casts']} charge={charge} (aim {target_charge}) "
-              f"[{aim_mode}] -> {tag} "
-              f"(fish={len(fish)} mines={len(mines)} streak={streak})")
-
-        row_id = log_cast(
-            db,
-            session_started=session_started,
-            attempt_idx=1,
-            cast_idx=stats["n_casts"],
-            fired_at=fired_at,
-            hold_ms=hold_ms,        # measured closed-loop hold (for the lead time fit)
-            aim_mode=aim_mode,
-            cast_origin_x=origin_x,
-            cast_origin_y=origin_y,
-            target_kind=(target["kind"] if target else "explore"),
-            target_x=(target["x"] if target else None),
-            target_dist_px=(target["target_dist"] if target else None),
-            target_charge_level=target_charge,
-            predicted_dist_px=(int(predicted) if predicted is not None else None),
-            streak_before=streak,
-            n_fish=len(fish),
-            n_mines=len(mines),
-            window_w=win_w,
-            window_h=win_h,
-            # The cast bar's FULL-WINDOW position (the player's area). Everything
-            # anchors to it — the score crop, charge thermometer, cast origin — and
-            # those non-fish readers read over the scenery BEHIND it, so a failure
-            # is position-dependent (same biome, different area; #82/#83). cast_origin_x
-            # is only crop-relative (~55), so this is the missing screen-position state.
-            bar_screen_x=cast_bar_full[0],
-            bar_screen_y=cast_bar_full[1],
-            score_before=score_before,
-            arm_fish_vx_px_s=lead_vx,
-            lead_time_s=lead_time_s,
-            lead_px_intended=(lead_px_int or None),
-            lead_px_effective=lead_px_eff,
-            lead_clamped=lead_clamped,
-            lead_clamp_reason=lead_clamp_reason,
-            lead_n_samples=(lead_n or None),
-            code_commit=code_commit,
-            source="bot",
-        )
-
-        # Locate the bobber landing (max-x poll) to classify the hit and supply
-        # landed_dist (the charge->distance model's training target). The cast
-        # power is `charge` from the release above — the robust, in-crop signal.
-        lure, post, pre_frame = _measure_landing(win_left, win_top, play,
-                                                 CAST_SETTLE_S, LANDING_POLL_S,
-                                                 frames_dir, stats["n_casts"])
-
-        # PTS score AFTER the landing — read immediately to minimise the lag
-        # between the catch (score ticks when the fish vanishes at landing) and
-        # the read. score_after - score_before is the ground-truth catch below.
-        full_after = grab_region(win_left, win_top, win_w, win_h)
-        score_after = read_score(full_after, cast_bar_full)
-
-        landed_x = landed_y = landed_dist = landed_kind = points = made = None
-        catch_dx = catch_dy = None
-        detect_source = None
-        pre_fish = post_fish = None    # set on a measured landing -> kind attribution (#66)
-        if lure is not None:
-            landed_x, landed_y = lure
-            # Catch = a fish near the landing JUST BEFORE the lure arrives is gone
-            # after it lands (a caught fish vanishes); a fish still there = miss.
-            pre_fish = find_fish(pre_frame, bar=bar) if pre_frame is not None else []
-            post_fish = find_fish(post, bar=bar)
-            landed_kind, made = _classify_catch(pre_fish, post_fish, landed_x)
-            detect_source = "landing"
-            landed_dist = abs(landed_x - origin_x)
-            # Catch-geometry telemetry: lure offset to the nearest pre-cast fish
-            # (lure - fish). made doesn't track the x gap alone, so log dx AND dy.
-            nearest = min(pre_fish, key=lambda f: abs(f["x"] - landed_x), default=None)
-            if nearest is not None:
-                catch_dx = landed_x - nearest["x"]
-                catch_dy = landed_y - nearest["y"]
-        elif target is not None and target["kind"] == "eel":
-            # Far eel casts often don't settle a measurable bobber, so the
-            # landing-based test never runs and the catch goes unrecorded (run
-            # 19 caught 2 eels logged as nothing). But an eel (<=1 on the bar,
-            # and the cast aimed right at it) is caught if it's GONE from the bar
-            # afterward — check that directly (#63).
-            after = grab_region(win_left + play["left"], win_top + play["top"],
-                                play["width"], play["height"])
-            if find_eel(after, bar=find_cast_bar(after)) is None:
-                landed_kind, made, landed_x = "eel", 1, target["x"]
-                detect_source = "eel_absence"
-
-        # The score delta overrides the bobber/eel heuristic when it's readable
-        # (see _resolve_catch) — the game's own count, authoritative.
-        landed_kind, made, detect_source = _resolve_catch(
-            (landed_kind, made, detect_source), score_before, score_after)
-
-        # Attribute the catch's KIND(s) and per-fish COUNT from the fish that
-        # vanished near the landing, cross-checked against the score delta — what
-        # the delta alone can't tell (a +2 is a lone eel OR two greens; a +5
-        # 'multi' is eel+squid). Refines only the cosmetic landed_kind label and
-        # the per-fish streak count (#66/#70); points + made already come from the
-        # authoritative delta. Only on a delta-confirmed catch with a MEASURED
-        # landing (pre_fish set) — far-cast rescues keep the delta guess + a +1
-        # streak (the cross-check can't run with no fish frames).
-        n_caught = 1
-        if (made and detect_source == "score" and pre_fish is not None
-                and landed_x is not None
-                and score_before is not None and score_after is not None):
-            caught = vanished_fish(pre_fish, post_fish or [], landed_x)
-            label, count = attribute_catch(caught, score_after - score_before)
-            if label is not None:
-                landed_kind = label     # 'eel+squid' etc. (was the opaque 'multi')
-                n_caught = count
-
-        if made:
-            # Points: the score DELTA is the game's own count, so it's the truth
-            # even for a converged multi-catch (landed_kind 'multi'/'eel+squid' has
-            # no single FISH_VALUE — its points are the delta). The heuristic paths
-            # fall back to the kind's value.
-            if detect_source == "score" and score_before is not None and score_after is not None:
-                points = score_after - score_before
-            else:
-                points = FISH_VALUE.get(landed_kind, 0)
-            stats["points_total"] += points
-            # Streak: advance by the NUMBER OF FISH caught (the game counts per
-            # fish, so a converged multi-catch is +2/+3, not +1; n_caught from the
-            # vanished-fish attribution, 1 when unmeasured, #70) — except a Whale
-            # resets to 1 (wiki). _streak_after handles both, incl. a converged
-            # label that contains a whale.
-            streak = _streak_after(streak, landed_kind, n_caught)
-            stats["max_streak"] = max(stats["max_streak"], streak)
-        elif made == 0:
-            streak = 0          # a measured miss breaks the streak
-        # made is None (the cast wasn't measured) -> streak unchanged
-        set_outcome(
-            db, row_id,
-            landed_x=landed_x,
-            landed_y=landed_y,
-            landed_dist_px=landed_dist,
-            landed_kind=landed_kind,
-            points=points,
-            made=made,
-            charge_level=charge or None,
-            catch_dx=catch_dx,
-            catch_dy=catch_dy,
-            score_after=score_after,
-            detect_source=detect_source,
-        )
-
-        # Deferred debug saves of the before/after PTS crops (never between the
-        # fire decision and the hold). --save-frames feeds fishing-capture-digits
-        # to grow the digit-template library (the score climbs 0->9 across casts).
-        if frames_dir is not None:
-            cb = score_crop(full_before, cast_bar_full)
-            if cb is not None:
-                save_frame(frames_dir / f"score_c{stats['n_casts']:02d}_before_r{score_before}.png", cb)
-            ca = score_crop(full_after, cast_bar_full)
-            if ca is not None:
-                save_frame(frames_dir / f"score_c{stats['n_casts']:02d}_after_r{score_after}.png", ca)
-
-        random_delay(int(CAST_COOLDOWN_S * 1000), int(CAST_COOLDOWN_S * 1000) + 200)
+            bot.wait_for_fish(full)
 
 
 if __name__ == "__main__":

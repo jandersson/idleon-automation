@@ -15,6 +15,7 @@ overlays and adjust. Until then `find_fish` may under/over-detect.
 Frame format: mss.grab returns BGRA; convert BGRA2BGR then BGR2HSV first
 (the repo-wide gotcha).
 """
+from functools import cache
 from pathlib import Path
 
 import cv2
@@ -354,16 +355,11 @@ def find_eel(frame: np.ndarray,
     return (best["x"], best["y"])
 
 
-_SPRITE_CACHE: dict[str, list[tuple[np.ndarray, np.ndarray]]] | None = None
-
-
+@cache
 def _load_sprite_templates() -> dict[str, list[tuple[np.ndarray, np.ndarray]]]:
     """Load + cache the per-kind (sprite, mask) template pairs from
     assets/fish_<kind>_<n>.png / _mask.png. Cached at module level — find_fish
     runs every poll, so this reads disk once."""
-    global _SPRITE_CACHE
-    if _SPRITE_CACHE is not None:
-        return _SPRITE_CACHE
     out: dict[str, list[tuple[np.ndarray, np.ndarray]]] = {}
     for kind in SPRITE_KINDS:
         pairs = []
@@ -375,7 +371,6 @@ def _load_sprite_templates() -> dict[str, list[tuple[np.ndarray, np.ndarray]]]:
             if t is not None and m is not None and t.shape[:2] == m.shape[:2]:
                 pairs.append((t, m))
         out[kind] = pairs
-    _SPRITE_CACHE = out
     return out
 
 
@@ -543,10 +538,3 @@ def find_game_over(frame: np.ndarray, threshold: float = 0.7) -> tuple[bool, flo
     game is unconfirmed (wiki is ambiguous) — see docs/fishing_minigame.md;
     the no-fish timeout in main is the fallback bail."""
     return banner_visible(frame, _templates.optional(ASSETS / "game_over.png"), threshold)
-
-
-def scene_fish_count(frame: np.ndarray) -> int:
-    """Number of fish blobs detected — a cheap 'is the minigame active'
-    proxy (the water is full of fish during play, empty otherwise), the
-    fishing analogue of chopping's bar_pixel_count."""
-    return len(find_fish(frame))

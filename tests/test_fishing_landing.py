@@ -4,9 +4,12 @@ The lure must SETTLE (>= MIN_LANDING_DETECTIONS sightings near the farthest x)
 for a landing to count — a single mid-arc / false-match flicker is rejected so
 it doesn't pollute the fill->distance fit (#58). The IO poll is separate.
 """
+from minigames.fishing.cast_outcome import (
+    _classify_catch, _streak_after, attribute_catch, vanished_fish,
+)
 from minigames.fishing.main import (
-    _landing_from_detections, _classify_catch, _play_crop_from_bar,
-    vanished_fish, attribute_catch, _streak_after, PLAY_PAD_L, PLAY_PAD_V,
+    _landing_from_detections, _play_crop_from_bar,
+    CATCH_RADIUS, PLAY_PAD_L, PLAY_PAD_V, SLIDE_BUDGET_PX,
 )
 
 
@@ -45,49 +48,52 @@ def test_catch_when_fish_near_landing_vanishes():
     # run-14 cast 6: green@109 before, gone after the lure lands at 107 -> catch
     pre = [_f(109, "green"), _f(60, "eel")]
     post = [_f(59, "eel")]
-    assert _classify_catch(pre, post, landed_x=107) == ("green", 1)
+    assert _classify_catch(pre, post, landed_x=107, radius=CATCH_RADIUS) == ("green", 1)
 
 
 def test_miss_when_fish_still_there():
     # the lure landed next to a fish but it's still sitting there -> not caught
     pre = [_f(100, "green")]
     post = [_f(100, "green")]
-    assert _classify_catch(pre, post, landed_x=104) == ("miss", 0)
+    assert _classify_catch(pre, post, landed_x=104, radius=CATCH_RADIUS) == ("miss", 0)
 
 
 def test_miss_when_lure_overshoots_the_fish():
     # run-14 cast 3: fish at 203, lure landed at 226 (23px past) -> miss
     pre = [_f(203, "green")]
     post = [_f(203, "green")]
-    assert _classify_catch(pre, post, landed_x=226) == ("miss", 0)
+    assert _classify_catch(pre, post, landed_x=226, radius=CATCH_RADIUS) == ("miss", 0)
 
 
 def test_miss_on_empty_water():
-    assert _classify_catch([_f(50, "green")], [], landed_x=180) == ("miss", 0)
+    assert _classify_catch([_f(50, "green")], [], landed_x=180, radius=CATCH_RADIUS) == ("miss", 0)
 
 
 def test_catch_reports_nearest_fish_kind():
     pre = [_f(120, "eel"), _f(108, "green")]   # green is nearer the landing
     post = []
-    assert _classify_catch(pre, post, landed_x=110) == ("green", 1)
+    assert _classify_catch(pre, post, landed_x=110, radius=CATCH_RADIUS) == ("green", 1)
 
 
 # --- vanished_fish: the converged multi-catch set (#66) ---------------------
 
 def test_vanished_single_fish_caught():
     # the lone green near the landing is gone after -> caught
-    assert vanished_fish([_f(100, "green")], [], landed_x=104) == [_f(100, "green")]
+    assert vanished_fish([_f(100, "green")], [], landed_x=104,
+                         radius=CATCH_RADIUS, slide_budget=SLIDE_BUDGET_PX) == [_f(100, "green")]
 
 
 def test_vanished_empty_when_fish_still_there():
     # it slid in place within radius -> still present, not caught
-    assert vanished_fish([_f(100, "green")], [_f(102, "green")], landed_x=104) == []
+    assert vanished_fish([_f(100, "green")], [_f(102, "green")], landed_x=104,
+                         radius=CATCH_RADIUS, slide_budget=SLIDE_BUDGET_PX) == []
 
 
 def test_vanished_converged_eel_and_squid():
     # the documented +5: eel+squid converged and both consumed
     pre = [_f(250, "eel"), _f(247, "squid")]
-    caught = vanished_fish(pre, [], landed_x=249)
+    caught = vanished_fish(pre, [], landed_x=249,
+                           radius=CATCH_RADIUS, slide_budget=SLIDE_BUDGET_PX)
     assert {f["kind"] for f in caught} == {"eel", "squid"} and len(caught) == 2
 
 
@@ -95,20 +101,23 @@ def test_vanished_only_the_caught_one_when_other_slid_in_place():
     # eel caught, squid slid but stayed within radius -> only the eel vanished
     pre = [_f(250, "eel"), _f(247, "squid")]
     post = [_f(255, "squid")]
-    caught = vanished_fish(pre, post, landed_x=250)
+    caught = vanished_fish(pre, post, landed_x=250,
+                           radius=CATCH_RADIUS, slide_budget=SLIDE_BUDGET_PX)
     assert [f["kind"] for f in caught] == ["eel"]
 
 
 def test_vanished_ignores_fish_outside_radius():
     # a far fish isn't part of this landing's catch
-    assert vanished_fish([_f(50, "green")], [], landed_x=180) == []
+    assert vanished_fish([_f(50, "green")], [], landed_x=180,
+                         radius=CATCH_RADIUS, slide_budget=SLIDE_BUDGET_PX) == []
 
 
 def test_vanished_pairs_same_kind_by_position():
     # two greens converged, one slid (to 106), one caught -> exactly one vanished
     pre = [_f(100, "green"), _f(108, "green")]
     post = [_f(106, "green")]
-    assert len(vanished_fish(pre, post, landed_x=104)) == 1
+    assert len(vanished_fish(pre, post, landed_x=104,
+                             radius=CATCH_RADIUS, slide_budget=SLIDE_BUDGET_PX)) == 1
 
 
 def test_vanished_does_not_count_a_fish_that_slid_out_of_radius():
@@ -117,7 +126,8 @@ def test_vanished_does_not_count_a_fish_that_slid_out_of_radius():
     # pairs one to the post sighting, so only the genuinely-gone one is counted.
     pre = [_f(104, "green"), _f(100, "green")]
     post = [_f(122, "green")]
-    assert len(vanished_fish(pre, post, landed_x=104)) == 1
+    assert len(vanished_fish(pre, post, landed_x=104,
+                             radius=CATCH_RADIUS, slide_budget=SLIDE_BUDGET_PX)) == 1
 
 
 def test_vanished_empty_when_both_near_fish_slid_away():
@@ -126,7 +136,8 @@ def test_vanished_empty_when_both_near_fish_slid_away():
     # caught, so attribute_catch falls back to the delta's 'eel' guess (#66 review).
     pre = [_f(104, "green"), _f(100, "green")]
     post = [_f(122, "green"), _f(128, "green")]
-    assert vanished_fish(pre, post, landed_x=104) == []
+    assert vanished_fish(pre, post, landed_x=104,
+                         radius=CATCH_RADIUS, slide_budget=SLIDE_BUDGET_PX) == []
 
 
 # --- attribute_catch: kind label + per-fish count, delta cross-checked (#66/#70)

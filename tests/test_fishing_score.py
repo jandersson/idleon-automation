@@ -1,7 +1,7 @@
 """Unit tests for the fishing PTS score reader (minigames/fishing/score.py) and
 the white-fill binarizer it drives (common/score_digits.py).
 
-Synthetic only — no live captures (per CLAUDE.md). The white-fill path is what
+Synthetic only — no live captures (per AGENTS.md). The white-fill path is what
 lets the reader survive fishing's busy tan-dock background, where the shared
 Otsu-minority default bridges the digits into the plank grooves (#58/#63); these
 tests pin its behaviour (isolate the bright fill, reject saturated/dark scenery,
@@ -276,19 +276,19 @@ def test_catching_reexports_white_fill():
 # --- _resolve_catch: score-delta overrides the heuristic --------------------
 
 def test_resolve_catch_score_rescues_far_cast():
-    from minigames.fishing.main import _resolve_catch
+    from minigames.fishing.cast_outcome import _resolve_catch
     # No bobber measured -> heuristic is (None, None, None); score +2 = eel.
     assert _resolve_catch((None, None, None), 4, 6) == ("eel", 1, "score")
 
 
 def test_resolve_catch_score_overrides_landing_kind():
-    from minigames.fishing.main import _resolve_catch
+    from minigames.fishing.cast_outcome import _resolve_catch
     # Landing guessed green; the score says +3 (squid) -> score wins.
     assert _resolve_catch(("green", 1, "landing"), 0, 3) == ("squid", 1, "score")
 
 
 def test_resolve_catch_zero_delta_does_not_veto_confirmed_catch():
-    from minigames.fishing.main import _resolve_catch
+    from minigames.fishing.cast_outcome import _resolve_catch
     # The counter can lag the catch by a frame, so a zero read right after the
     # landing may be STALE — it must NOT flip a heuristic-confirmed catch to a
     # streak-resetting miss (the dangerous failure). Keep the catch.
@@ -296,32 +296,32 @@ def test_resolve_catch_zero_delta_does_not_veto_confirmed_catch():
 
 
 def test_resolve_catch_zero_delta_confirms_an_unconfirmed_miss():
-    from minigames.fishing.main import _resolve_catch
+    from minigames.fishing.cast_outcome import _resolve_catch
     # The heuristic also said miss -> the zero is trustworthy, attribute to score.
     assert _resolve_catch(("miss", 0, "landing"), 7, 7) == ("miss", 0, "score")
 
 
 def test_resolve_catch_zero_delta_records_unmeasured_miss():
-    from minigames.fishing.main import _resolve_catch
+    from minigames.fishing.cast_outcome import _resolve_catch
     # Far cast, no bobber measured (heuristic None) -> _measure_landing waited the
     # full settle so the zero is reliable: record the miss (resets the streak).
     assert _resolve_catch((None, None, None), 7, 7) == ("miss", 0, "score")
 
 
 def test_resolve_catch_keeps_heuristic_when_a_read_is_none():
-    from minigames.fishing.main import _resolve_catch
+    from minigames.fishing.cast_outcome import _resolve_catch
     assert _resolve_catch(("green", 1, "landing"), None, 5) == ("green", 1, "landing")
     assert _resolve_catch(("eel", 1, "eel_absence"), 3, None) == ("eel", 1, "eel_absence")
 
 
 def test_resolve_catch_keeps_heuristic_on_dropped_score():
-    from minigames.fishing.main import _resolve_catch
+    from minigames.fishing.cast_outcome import _resolve_catch
     # The score DROPPED (a bogus read) -> None -> the heuristic verdict stands.
     assert _resolve_catch(("miss", 0, "landing"), 7, 3) == ("miss", 0, "landing")
 
 
 def test_resolve_catch_records_converged_multi_catch():
-    from minigames.fishing.main import _resolve_catch
+    from minigames.fishing.cast_outcome import _resolve_catch
     # The +5 the bot once logged "whale" was eel+squid converged; +4 etc. are real
     # catches now (were dropped as ambiguous). They record as a 'multi' catch.
     assert _resolve_catch((None, None, None), 16, 21) == ("multi", 1, "score")

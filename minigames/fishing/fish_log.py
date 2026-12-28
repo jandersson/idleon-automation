@@ -14,7 +14,7 @@ Mirrors minigames/darts/shot_log.py & catching/catch_log.py: a per-action
 table (`casts`) + a per-run summary (`runs`), the shared common.db_log
 plumbing, an append-only late-column list, open_db / log_* / set_outcome.
 DB named for the game (fishing.db), table for the action (casts), per the
-CLAUDE.md convention.
+AGENTS.md convention.
 
 Usage:
     from minigames.fishing.fish_log import open_db, log_cast, fetch_cast_samples
