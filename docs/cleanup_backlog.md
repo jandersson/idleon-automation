@@ -70,3 +70,40 @@ to a time-accumulated ramp applied at chop events (see `chopping_notes.md`).
 - [x] `BOUNCE_EXPERIMENT_EVERY_N` / `BOUNCE_EXPERIMENT_PAUSE_S` and the
       fire-pause code in `minigames/chopping/main.py`, disabled since the
       result. To repeat it at high speed, start from 27c9768.
+
+## Bot split: bugs found and left as they were (2026-12-28)
+
+Each bot's loop became a run class (`DartsRun`, `FishingRun`, …) with replays
+giving the same clicks, prints and DB rows as before, so these older bugs are
+still there. Each one gets an issue.
+
+**Hoops**
+
+- [ ] `hoops-observe` logs nothing: `observe.py` unpacks two values from
+      `find_rim`, which returns three, so every click raises and is swallowed.
+- [ ] Without a picked score region, `_log_shot_result` returns before
+      counting the attempt. Every shot gets `shot_idx=1`, and the back-rim A/B
+      (#97) always picks "control".
+- [ ] `max(Y_TOLERANCE, 6)` is meant to widen the window for clamped targets,
+      but `Y_TOLERANCE` is already 6.
+
+**Darts**
+
+- [ ] The game-over exit doesn't commit, so the polls since the last throw are
+      lost when the DB closes.
+- [ ] Skipping a pass resets the no-pose timer, which also cancels the
+      threshold adapted to that spawn. The next pass is held to the full
+      threshold again. Possibly part of the stalls in #64.
+- [ ] `match_streak_len_before_fire` is 1 and `prev_match_y` NULL in all 1,185
+      rows that have them: the streak only counts at a fire and is reset after.
+- [ ] A poll INSERT and a print run between the fire decision and the click.
+- [ ] Unreadable wind is printed as "calm". The DB row correctly gets NULL.
+- [ ] The calm-air A/B (#48) splits 3:4, not 50/50, because every eighth throw
+      explores and always takes a band slot.
+
+**Mining**
+
+- [ ] `--watch` clicks never get an outcome (all 35 human rows are NULL): the
+      listener appends to a list that `settle` has already replaced.
+- [ ] A slam while the plank is lost for a frame clicks and then crashes,
+      because `log_fired` subtracts from a missing `plank_y`.
