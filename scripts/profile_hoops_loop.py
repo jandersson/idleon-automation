@@ -38,9 +38,9 @@ def bench(name, fn, n=20):
     return dt
 
 
-t_cvt = bench("cvtColor BGRA->BGR", lambda: cv2.cvtColor(frame_bgra, cv2.COLOR_BGRA2BGR))
+bench("cvtColor BGRA->BGR", lambda: cv2.cvtColor(frame_bgra, cv2.COLOR_BGRA2BGR))
 t_go = bench("find_game_over", lambda: find_game_over(frame_bgra))
-t_prompt = bench("find_game_prompt", lambda: find_game_prompt(frame_bgra))
+bench("find_game_prompt", lambda: find_game_prompt(frame_bgra))
 t_plat = bench("find_platform", lambda: find_platform(frame_bgra))
 t_rim = bench("find_rim", lambda: find_rim(frame_bgra))
 
