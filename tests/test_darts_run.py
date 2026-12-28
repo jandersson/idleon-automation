@@ -117,6 +117,59 @@ def test_db_closes_when_the_last_commit_fails(monkeypatch, tmp_path):
     assert calls == ["commit", "close", "git"]
 
 
+def _drought(conf):
+    """8s of polls peaking at `conf`: the next poll gets the threshold
+    adapted to it."""
+    return [(0.25, conf, None, 300)] * 32
+
+
+def test_skipped_pass_leaves_the_threshold_adapted(monkeypatch, tmp_path):
+    """A spawn that peaks at 0.66: the up-swing clears the adapted 0.63
+    and is skipped, the release pass 250ms later must still be able to
+    fire. The throw then puts the full threshold back."""
+    script = Script(monkeypatch, tmp_path, _drought(0.66) + [
+        (0.25, 0.66, UP, 300), (0.25, 0.65, RELEASE, 300),
+        (0.25, 0.6, None, 300), (0.25, 0.66, RELEASE, 300)])
+    darts.run()
+    assert len(script.clicks()) == 1
+    assert script.rows("SELECT release_conf, aim_mode FROM throws") == [(0.65, "band")]
+
+
+def test_skip_at_the_full_threshold_restarts_the_drought(monkeypatch, tmp_path):
+    script = Script(monkeypatch, tmp_path, _drought(0.66) + [(0.25, 0.75, UP, 300), (0.25, 0.65, RELEASE, 300)])
+    darts.run()
+    assert script.clicks() == []
+
+
+@pytest.mark.parametrize("best, conf, y", [(0.585, 0.563, 38), (0.611, 0.611, 300)], ids=["scenery", "held pose"])
+def test_skip_on_a_still_image_restarts_the_drought(monkeypatch, tmp_path, best, conf, y):
+    """Scenery and a held player pose score the same in every poll. Once
+    the threshold has adapted below that, they must not count as pass
+    after pass until the skip budget is gone and the bot throws blind."""
+    script = Script(monkeypatch, tmp_path, _drought(best) + [(0.1, conf, OUT_OF_BAND, y)] * 6)
+    darts.run()
+    assert script.clicks() == []
+
+
+def test_celebration_restarts_the_drought(monkeypatch, tmp_path):
+    script = Script(monkeypatch, tmp_path, _drought(0.66) + [(0.25, 0.66, RELEASE, 300)])
+    monkeypatch.setattr(darts, "find_celebration", lambda frame: (script.i == 30, 0.9))
+    darts.run()
+    assert len(script.clicks()) == 1  # on the banner
+    assert script.rows("SELECT COUNT(*) FROM throws") == [(0,)]
+
+
+def test_adapted_skip_still_restarts_the_bail_timer(monkeypatch, tmp_path):
+    """The bail timer counts from the last match of any kind, not from
+    the start of the threshold's drought."""
+    script = Script(monkeypatch, tmp_path, _drought(0.66) + [(0.25, 0.66, UP, 300)] + [(1.0, 0.3, None, 300)] * 30)
+    monkeypatch.setattr(darts, "MAX_OVERLAY_PROBE_CLICKS", 0)
+    monkeypatch.setattr(darts, "save_frame", lambda *a: None)
+    darts.run()
+    after_skip = script.i - 32
+    assert after_skip == darts.GAME_OVER_NO_POSE_SEC + 1  # the first poll past the timeout
+
+
 def test_click_comes_before_the_poll_row_and_the_log_line(monkeypatch, tmp_path):
     script = Script(monkeypatch, tmp_path, [(0.25, 0.8, RELEASE, 300)])
     darts.run()

@@ -163,18 +163,26 @@ DIAGNOSTICS_DIR = Path(__file__).parent / "assets" / "diagnostics"
 ADAPT_THRESHOLD_AFTER_S = 8.0
 MIN_RELEASE_THRESHOLD = 0.55  # never adapt below this — noise floor headroom
 ADAPT_MARGIN = 0.03           # fire at (observed ceiling - this)
+# Two still images match at a constant, low conf. Scenery at (146, 38) and
+# (592, 90) scores 0.563-0.586 (85% of the 51,829 polls since 2026-06-10),
+# and a pose the player holds for up to 2.6s scores 0.597-0.611. A
+# threshold adapted below that matches them poll after poll, which would
+# use up the aim skips within 0.3s and set off a blind throw. So a skip at
+# or under this conf puts the full threshold back.
+STILL_CONF_MAX = 0.62
 
 
 def _effective_release_threshold(
-    elapsed_no_pose_s: float,
+    drought_s: float,
     best_recent_conf: float,
     base: float,
 ) -> float:
     """The release threshold for the current poll. Normally `base`; after
-    a long pose drought with a credible best-recent match, adapt down to
-    just under that spawn's observed match ceiling."""
+    a long pose drought (see DartsRun.drought_start) with a credible
+    best-recent match, adapt down to just under that spawn's observed
+    match ceiling."""
     if (
-        elapsed_no_pose_s > ADAPT_THRESHOLD_AFTER_S
+        drought_s > ADAPT_THRESHOLD_AFTER_S
         and best_recent_conf >= MIN_RELEASE_THRESHOLD + ADAPT_MARGIN
     ):
         return max(MIN_RELEASE_THRESHOLD, min(base, best_recent_conf - ADAPT_MARGIN))
@@ -479,7 +487,10 @@ class DartsRun:
     red_streak: int = 0  # consecutive bullseyes
     throws_taken: int = 0  # increments every throw, independent of score detection
     best_recent_conf: float = 0.0  # for visibility into how close the matcher is getting between shots
-    last_pose_time: float = field(default_factory=time.time)
+    last_pose_time: float = field(default_factory=time.time)  # for the overlay and bail timers
+    # For the adaptive release threshold: the last throw, celebration or
+    # skip, but not a skipped pass that needed the adapted threshold.
+    drought_start: float = field(default_factory=time.time)
     last_wind_crop: np.ndarray | None = None
     last_wind_parse: tuple | None = None  # (speed, rounded angle) last announced
     # Temporal diagnostics for the apex-vs-forward-release discriminator
@@ -556,6 +567,10 @@ class DartsRun:
         self.prev_match_y = int(poll.pose[1])
         self.last_pose_time = poll.time
         self.overlay_probe_clicks = 0
+        # A skipped pass that only cleared the adapted threshold leaves it
+        # adapted: the release pass that follows peaks just as low.
+        if threw or not STILL_CONF_MAX < poll.conf < RELEASE_THRESHOLD:
+            self.drought_start = poll.time
 
     def handle_no_pose(self, poll: Poll) -> bool:
         """No release match this poll: click away whatever may be covering
@@ -590,7 +605,7 @@ class DartsRun:
         celebrating, celeb_conf = find_celebration(poll.frame)
         click_due = time.time() - self.last_celebration_click > CELEBRATION_CLICK_EVERY_S
         if celebrating:
-            self.last_pose_time = time.time()
+            self.last_pose_time = self.drought_start = time.time()
             if click_due:
                 print(f"  [celebration] streak banner up (conf={celeb_conf:.2f}) — clicking to continue")
                 _click_center(poll.bounds)
@@ -955,7 +970,7 @@ def _run_inner(
         bot.announce_wind_change(frame)
         poll = bot.read_poll(bounds, frame, go_conf)
         effective_threshold = _effective_release_threshold(
-            time.time() - bot.last_pose_time, bot.best_recent_conf, RELEASE_THRESHOLD,
+            time.time() - bot.drought_start, bot.best_recent_conf, RELEASE_THRESHOLD,
         )
         if poll.conf < effective_threshold:
             if bot.handle_no_pose(poll):
