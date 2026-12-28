@@ -7,6 +7,7 @@ accumulate under the same conditions.
 """
 from minigames.darts.main import (
     CALM_WIND_MAX,
+    EXPLORE_EVERY_N,
     MAX_AIM_SKIPS,
     RED_CHAIN_FOR_LIFE,
     VY_AIM_HI,
@@ -22,11 +23,19 @@ from minigames.darts.main import (
 
 # --- _calm_ab_arm: deterministic calm-air split ---
 
-def test_calm_ab_alternates_by_parity():
-    """Even throw index -> band arm, odd -> model arm: ~50/50 and
-    reconstructable from throw_idx alone."""
+def test_calm_ab_split_is_even_with_explore_throws_left_out():
+    """Any 16 throws in a row hold two explore throws and 7 of each arm."""
+    arms = [_calm_ab_arm(idx, 0.0, (-44, -16), idx % EXPLORE_EVERY_N == 0) for idx in range(1, 65)]
+    for start in range(len(arms) - 15):
+        window = arms[start:start + 16]
+        assert (window.count("band"), window.count("model"), window.count(None)) == (7, 7, 2)
+
+
+def test_calm_ab_alternates():
+    """The arms alternate throw by throw and are reconstructable from
+    throw_idx alone."""
     band = (-44, -16)
-    assert _calm_ab_arm(0, 0.0, band, False) == "band"   # parity starts at 0
+    assert _calm_ab_arm(0, 0.0, band, False) == "band"
     assert _calm_ab_arm(1, 0.0, band, False) == "model"
     assert _calm_ab_arm(2, 0.0, band, False) == "band"
     assert _calm_ab_arm(3, 0.0, band, False) == "model"

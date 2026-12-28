@@ -315,8 +315,10 @@ investigations:
 - **Calm-air A/B is live, data-gated (#48, 2026-06-15).** The calm-air
   follow-up above is now an experiment rather than a switch: when wind
   is calm (`wind_speed < CALM_WIND_MAX = 2` mph) and the model band is
-  available, the aim alternates the static band vs the model band by
-  throw-index parity (`_calm_ab_arm`), tagging fires `band_ab` /
+  available, the aim alternates the static band vs the model band over
+  the throws that don't explore (`_calm_ab_arm`: throw `idx` takes the
+  static band when `idx - idx // 8` is even; before 2026-12-28 it was
+  `idx` itself, which gave 3 band to 4 model), tagging fires `band_ab` /
   `model_ab` so band-in-calm accumulates under the same conditions as
   model-in-calm. Only the calm regime is touched — the windy /
   no-model paths (validated #41) are byte-for-byte unchanged. Out-of-band

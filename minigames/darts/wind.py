@@ -113,6 +113,11 @@ def parse_wind(panel_bgr: np.ndarray | None):
 
 
 def describe_wind(speed, angle, wind_x, wind_y) -> str:
+    """parse_wind's result for the log."""
+    if speed is None:
+        return "unreadable"
+    if speed == 0:
+        return "calm"
     return f"{speed} mph @ {angle:+.0f}° -> components ({wind_x:+.1f}, {wind_y:+.1f})"
 
 

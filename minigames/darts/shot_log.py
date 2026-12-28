@@ -91,6 +91,8 @@ _LATE_COLUMNS: list[tuple[str, str]] = [
     # the apex match holds for many consecutive poll frames while forward
     # release passes through quickly. Capture both signals per throw so
     # we can validate the hypothesis from labeled hit/miss data.
+    # Rows before 2026-12-28 hold 1 / NULL whatever happened: matches the
+    # bot skipped weren't counted.
     ("match_streak_len_before_fire", "INTEGER"),  # consecutive matches incl. the firing frame
     ("prev_match_y", "INTEGER"),  # dart y on the prior matched frame this streak; NULL if streak_len=1
     # Stripe color hit, derived from score_increment via STRIPE_COLOR_BY_INCREMENT

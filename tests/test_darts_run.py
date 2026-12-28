@@ -1,0 +1,152 @@
+"""Tests for the darts main loop, played on scripted polls: no screen, no
+clicks, a fake clock and a throwaway DB."""
+import dataclasses
+import sqlite3
+import time
+from datetime import datetime
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+
+import minigames.darts.main as darts
+from minigames.darts.shot_log import open_db
+
+FRAME = np.zeros((572, 960, 4), dtype=np.uint8)
+UP, RELEASE, OUT_OF_BAND = 30, -28, -90  # centroid_vy: up-swing, in the static band, too fast for it
+
+
+class Script:
+    """Feeds the loop one (seconds since the last poll, conf, vy, pose_y)
+    per tick, then the game-over screen."""
+
+    def __init__(self, monkeypatch, tmp_path, polls, end=None):
+        self.polls, self.end, self.i = polls, end, -1
+        self.now = time.time()
+        self.events = []  # ("click", when) / ("poll", threw) / ("print", text)
+        self.db_path = tmp_path / "darts.db"
+        for name, value in {
+            "time": SimpleNamespace(time=lambda: self.now, sleep=lambda s: None),
+            "datetime": SimpleNamespace(now=lambda: datetime.fromtimestamp(self.now)),
+            "THROW_DB_PATH": self.db_path,
+            "LOGS_DIR": tmp_path / "logs",
+            "DIAGNOSTICS_DIR": tmp_path / "diagnostics",
+            "MONITOR_MODE": False,
+            "fit_regime_models": lambda rows: None,
+            "current_code_commit": lambda root: None,
+            "commit_file_if_changed": lambda *a: self.events.append(("git", None)),
+            "check_failsafe": lambda: None,
+            "get_bounds": lambda title: (0, 0, 960, 572),
+            "grab_region": lambda *a: FRAME,
+            "get_region": lambda *a: None,
+            "capture_region_gray": lambda *a: None,
+            "crop_wind": lambda frame: None,
+            "load_wind_samples": lambda: [],
+            "find_game_over": self.next_poll,
+            "find_celebration": lambda frame: (False, 0.0),
+            "find_release_pose": lambda frame, threshold: ((400, self.polls[self.i][3]), self.polls[self.i][1]),
+            "click": self.click,
+        }.items():
+            monkeypatch.setattr(darts, name, value)
+        monkeypatch.setattr(darts, "print", lambda *a: self.events.append(("print", a[0])), raising=False)
+        monkeypatch.setattr(darts.ArmTracker, "update", lambda tracker, now, bgr: (300, 200, self.polls[self.i][2]))
+        log_poll, new_bot = darts.log_poll, darts.DartsRun
+
+        def on_script_clock(*a):
+            bot = new_bot(*a)
+            for f in dataclasses.fields(bot):
+                if f.default_factory is time.time:
+                    setattr(bot, f.name, self.now)
+            return bot
+        monkeypatch.setattr(darts, "DartsRun", on_script_clock)
+
+        def logged(*a, threw, **k):
+            self.events.append(("poll", threw))
+            log_poll(*a, threw=threw, **k)
+        monkeypatch.setattr(darts, "log_poll", logged)
+
+    def next_poll(self, frame):
+        self.i += 1
+        if self.i == len(self.polls):
+            if self.end:
+                raise self.end
+            return True, 0.97
+        self.now += self.polls[self.i][0]
+        return False, 0.0
+
+    def click(self, x, y):
+        self.events.append(("click", self.now))
+        self.now += 5  # a slow click must not leak into fired_at
+
+    def rows(self, sql):
+        db = sqlite3.connect(self.db_path)
+        try:
+            return db.execute(sql).fetchall()
+        finally:
+            db.close()
+
+    def clicks(self):
+        return [when for kind, when in self.events if kind == "click"]
+
+
+@pytest.mark.parametrize("end", [None, KeyboardInterrupt(), RuntimeError("crash")], ids=["game over", "ctrl-c", "crash"])
+def test_every_exit_keeps_the_polls_since_the_last_throw(monkeypatch, tmp_path, end):
+    script = Script(monkeypatch, tmp_path, [(0.25, 0.5, None, 300)] * 3, end)
+    if end:
+        with pytest.raises(type(end)):
+            darts.run()
+    else:
+        darts.run()
+    assert script.rows("SELECT COUNT(*) FROM polls") == [(3,)]
+    assert script.events[-1] == ("git", None)  # after the DB is written and closed
+
+
+def test_db_closes_when_the_last_commit_fails(monkeypatch, tmp_path):
+    calls = []
+
+    def commit():
+        calls.append("commit")
+        raise sqlite3.OperationalError("disk full")
+
+    Script(monkeypatch, tmp_path, [])
+    monkeypatch.setattr(darts, "open_db", lambda path: SimpleNamespace(commit=commit, close=lambda: calls.append("close")))
+    monkeypatch.setattr(darts, "_fit_ev_model", lambda db: None)
+    monkeypatch.setattr(darts, "commit_file_if_changed", lambda *a: calls.append("git"))
+    with pytest.raises(sqlite3.OperationalError):
+        darts.run()
+    assert calls == ["commit", "close", "git"]
+
+
+def test_click_comes_before_the_poll_row_and_the_log_line(monkeypatch, tmp_path):
+    script = Script(monkeypatch, tmp_path, [(0.25, 0.8, RELEASE, 300)])
+    darts.run()
+    click = next(i for i, (kind, _) in enumerate(script.events) if kind == "click")
+    assert not any("Release pose" in str(text) or kind == "poll" for kind, text in script.events[:click])
+    assert script.events[click + 1] == ("poll", 1)
+    assert script.events[click + 2][1].startswith("Release pose at (400,300), conf=0.80")
+    fired_at = datetime.fromtimestamp(script.clicks()[0]).isoformat(timespec="seconds")
+    assert script.rows("SELECT fired_at FROM throws") == [(fired_at,)]
+
+
+def test_match_streak_counts_skipped_polls(monkeypatch, tmp_path):
+    script = Script(monkeypatch, tmp_path, [
+        (0.25, 0.8, UP, 296), (0.25, 0.8, OUT_OF_BAND, 304), (0.25, 0.8, RELEASE, 310),  # third match in a row
+        (0.25, 0.8, RELEASE, 320),                                                       # first after a throw
+        (0.25, 0.8, UP, 330), (0.25, 0.4, None, 340), (0.25, 0.8, RELEASE, 350),         # first after a gap
+    ])
+    darts.run()
+    assert script.rows("SELECT match_streak_len_before_fire, prev_match_y FROM throws ORDER BY id") == [
+        (3, 304), (1, None), (1, None)]
+
+
+@pytest.mark.parametrize("wind, text", [
+    ((None, None, None, None), "unreadable"), ((0, None, 0.0, 0.0), "calm"), ((9, 0.0, 9.0, 0.0), "9 mph @ +0°")])
+def test_wind_change_line_tells_unreadable_from_calm(monkeypatch, tmp_path, capsys, wind, text):
+    monkeypatch.setattr(darts, "crop_wind", lambda frame: frame)
+    monkeypatch.setattr(darts, "parse_wind", lambda crop: wind)
+    db = open_db(tmp_path / "darts.db")
+    bot = darts.DartsRun("s", db, None, None, [])
+    bot.announce_wind_change(np.zeros((9, 9, 3), np.uint8))
+    bot.announce_wind_change(np.full((9, 9, 3), 90, np.uint8))
+    db.close()
+    assert f"changed (diff=90.0): {text}" in capsys.readouterr().out

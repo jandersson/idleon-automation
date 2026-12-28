@@ -252,7 +252,7 @@ MAX_AIM_SKIPS = 2
 EXPLORE_EVERY_N = 8
 
 # Calm-air A/B (#48): below this wind speed (mph) the static band and the
-# wind-conditioned model are alternated by throw parity (band_ab/model_ab)
+# wind-conditioned model are alternated throw by throw (band_ab/model_ab)
 # so a powered band-vs-model-in-calm comparison can accumulate. Matches
 # the wind_speed < 2 cut the n=16 calm analysis used.
 CALM_WIND_MAX = 2.0
@@ -267,16 +267,20 @@ def _calm_ab_arm(
     """Calm-air A/B selector (#48). When the wind is calm (speed <
     CALM_WIND_MAX) and the model band is available, return which arm this
     throw fires — 'band' (static [-32,-20] px/s, tagged band_ab) or
-    'model' (wind-conditioned band, tagged model_ab) — chosen by throw-
-    index parity so the split is ~50/50 and reconstructable from the log
-    (even index -> 'band', odd -> 'model'). Returns None outside the calm
-    A/B (explore throw, no model band, or wind unparsed / >=
-    CALM_WIND_MAX), leaving the normal aim path in place."""
+    'model' (wind-conditioned band, tagged model_ab). The arms alternate
+    over the throws that don't explore, so the split is even and
+    reconstructable from the log: 'band' when idx - idx // EXPLORE_EVERY_N
+    is even, else 'model'. (Until 2026-12-28 the parity of idx itself
+    decided, and every explore throw took a band slot: 3 band to 4 model.)
+    Returns None outside the calm A/B (explore throw, no model band, or
+    wind unparsed / >= CALM_WIND_MAX), leaving the normal aim path in
+    place."""
     if explore_throw or model_band is None or wind_speed is None:
         return None
     if wind_speed >= CALM_WIND_MAX:
         return None
-    return "band" if next_throw_idx % 2 == 0 else "model"
+    aimed_idx = next_throw_idx - next_throw_idx // EXPLORE_EVERY_N
+    return "band" if aimed_idx % 2 == 0 else "model"
 
 
 def _aim_fire_decision(
@@ -295,7 +299,7 @@ def _aim_fire_decision(
                    unavailable)
       'model_ab' / 'band_ab' — calm-air A/B arms (#48). When wind is
                    calm and both aims are available the caller alternates
-                   by throw parity (calm_ab_arm); 'model_ab' fires the
+                   throw by throw (calm_ab_arm); 'model_ab' fires the
                    model band, 'band_ab' the static band. Tagged
                    distinctly so the A/B is separable from organic
                    model/band fires in darts.db.
@@ -431,7 +435,7 @@ class Poll:
     go_conf: float  # game-over template confidence
     pose: tuple[int, int] | None  # best release-pose match, however weak
     conf: float
-    t_ms: int  # since session start
+    time: float  # wall clock, just after the grab was matched
     arm_centroid_y: int | None
     arm_pixel_count: int
     arm_centroid_vy: int | None  # px/s
@@ -523,8 +527,7 @@ class DartsRun:
         parse_key = (speed, None if angle is None else round(angle))
         if parse_key != self.last_wind_parse:
             self.last_wind_parse = parse_key
-            desc = describe_wind(*wind) if speed else "calm"
-            print(f"  [wind] changed (diff={diff:.1f}): {desc}")
+            print(f"  [wind] changed (diff={diff:.1f}): {describe_wind(*wind)}")
 
     def read_poll(self, bounds: tuple[int, int, int, int], frame: np.ndarray, go_conf: float) -> Poll:
         # threshold=0 so we get a position+conf for every poll, including
@@ -533,14 +536,15 @@ class DartsRun:
         pose, conf = find_release_pose(frame, threshold=0.0)
         now = time.time()
         return Poll(
-            bounds, frame, go_conf, pose, conf, int((now - self.session_t0) * 1000),
+            bounds, frame, go_conf, pose, conf, now,
             *self.arm.update(now, cv2.cvtColor(frame, cv2.COLOR_BGRA2BGR)),
         )
 
     def _log_poll(self, poll: Poll, threw: int) -> None:
         match_x, match_y = poll.pose or (0, 0)
+        t_ms = int((poll.time - self.session_t0) * 1000)
         log_poll(
-            self.throw_db, self.session_started, poll.t_ms, poll.conf, match_x, match_y, threw=threw,
+            self.throw_db, self.session_started, t_ms, poll.conf, match_x, match_y, threw=threw,
             arm_centroid_y=poll.arm_centroid_y, arm_pixel_count=poll.arm_pixel_count,
         )
 
@@ -548,7 +552,9 @@ class DartsRun:
         """Log a poll that matched the release pose, fired on or not. Either
         way the player is on screen, so the no-pose timers start over."""
         self._log_poll(poll, threw)
-        self.last_pose_time = time.time()
+        self.match_streak_len += 1
+        self.prev_match_y = int(poll.pose[1])
+        self.last_pose_time = poll.time
         self.overlay_probe_clicks = 0
 
     def handle_no_pose(self, poll: Poll) -> bool:
@@ -570,7 +576,6 @@ class DartsRun:
         # bail.
         if time.time() - self.last_pose_time <= GAME_OVER_NO_POSE_SEC:
             return False
-        self.throw_db.commit()  # flush any unflushed polls before exit
         diag = _save_diagnostic("bail", poll.frame)
         print(f"No release pose detected for {GAME_OVER_NO_POSE_SEC:.0f}s — "
               f"assuming game over (bail frame: {diag}). Final session: "
@@ -699,7 +704,7 @@ class DartsRun:
         # Calm-air A/B (#48): in dead calm the static band beats
         # the model on stripe value (n=16: 4.5 vs 2.52 pts) but
         # the sample is too thin to flip the validated default.
-        # Alternate band vs model by throw parity so band-in-calm
+        # Alternate band vs model throw by throw so band-in-calm
         # accumulates under the same conditions as model-in-calm,
         # tagged band_ab/model_ab for a powered comparison later.
         # Only the calm regime is touched; the wind-conditioned
@@ -710,11 +715,17 @@ class DartsRun:
 
     def fire(self, poll: Poll, aim_mode: str, effective_threshold: float) -> dict:
         """Click. Returns the fire-time columns of the throw's DB row."""
+        # Fire immediately. Bookkeeping (poll row, log line, score capture,
+        # wind crop + diff + sample save) runs after the click — every ms
+        # between pose detection and click landing drifts the arm a few
+        # degrees off the captured release angle. Same principle as hoops;
+        # see AGENTS.md "Click timing".
+        fired_at = datetime.now()
+        _click_center(poll.bounds)
         self.aim_skips = 0
+        prev_match_y = self.prev_match_y  # _log_pose moves it on to this poll
         self._log_pose(poll, threw=1)
         px, py = poll.pose
-        self.match_streak_len += 1
-        prev_match_y, self.prev_match_y = self.prev_match_y, int(py)
         # Lead-up gate (commit da45a41) reverted 2026-05-24: it
         # consistently fired the up-swing/apex matches (all 7 throws at
         # +20-23° launch angle), exactly the wrong half. The hypothesis
@@ -726,15 +737,8 @@ class DartsRun:
               f"(recent best while waiting={self.best_recent_conf:.2f}, streak={self.match_streak_len}"
               + (f", adapted thr={effective_threshold:.2f}" if effective_threshold < RELEASE_THRESHOLD else "")
               + ") — throwing")
-        # Fire immediately. Bookkeeping (score capture, wind crop +
-        # diff + sample save) runs after the click — every ms between
-        # pose detection and click landing drifts the arm a few degrees
-        # off the captured release angle. Same principle as hoops; see
-        # AGENTS.md "Click timing".
-        fired_at = datetime.now().isoformat(timespec="seconds")
-        _click_center(poll.bounds)
         return {
-            "fired_at": fired_at,
+            "fired_at": fired_at.isoformat(timespec="seconds"),
             "release_pose_x": int(px),
             "release_pose_y": int(py),
             "release_conf": float(poll.conf),
@@ -877,14 +881,19 @@ def run():
         try:
             _run_inner(session_started, throw_db, code_commit, ev_model)
         finally:
-            throw_db.close()
-            # The DB is tracked so other machines get session data via
-            # `git pull`. Safe to commit here: the connection is closed.
-            commit_file_if_changed(
-                REPO_ROOT,
-                "minigames/darts/assets/darts.db",
-                "chore(darts): refresh darts.db (auto)",
-            )
+            try:
+                # log_poll doesn't commit: keep the polls since the last
+                # throw, however the session ended.
+                throw_db.commit()
+            finally:
+                throw_db.close()
+                # The DB is tracked so other machines get session data via
+                # `git pull`. Safe to commit here: the connection is closed.
+                commit_file_if_changed(
+                    REPO_ROOT,
+                    "minigames/darts/assets/darts.db",
+                    "chore(darts): refresh darts.db (auto)",
+                )
 
 
 def _fit_ev_model(throw_db: sqlite3.Connection) -> RegimeStripeModel | None:
@@ -903,7 +912,7 @@ def _fit_ev_model(throw_db: sqlite3.Connection) -> RegimeStripeModel | None:
           f"{GRAY_DEAD_AFTER_HITS}, tan (+2) -> 0 after hit "
           f"{TAN_DEAD_AFTER_HITS} — model re-targets green/red late-game")
     print(f"  calm-air A/B (#48): wind < {CALM_WIND_MAX} mph alternates "
-          f"static band (band_ab) vs model (model_ab) by throw parity")
+          f"static band (band_ab) vs model (model_ab) over the throws that don't explore")
     n_band_ab, n_model_ab = calm_ab_counts(throw_db, CALM_WIND_MAX)
     print(f"    progress: {n_band_ab} band_ab / {n_model_ab} model_ab "
           f"calm throws logged so far (~50 band_ab needed to compare)")
