@@ -19,6 +19,20 @@ from minigames.hoops.shot_log import CLEAN_MAKE_TOLERANCE, MAX_BACK_DRIFT_PX
 TRAJECTORY_MAKE_TOLERANCE = 80  # px
 
 
+def _believe_score(stats: dict, reading: int | None, most: int) -> bool:
+    """Whether a score reading can be right: no higher than `most`, or in line
+    with the reading before it, which was too high as well.
+
+    The running score only goes up, and the physics aim takes the hoop's speed
+    from it. One star beside the digits made 52 read as 527 (2026-12-30), and
+    no shot could be planned for the rest of that game.
+    """
+    if reading is None:
+        return False
+    held, stats["high_read"] = stats.get("high_read"), reading if reading > most else None
+    return reading <= most or (held is not None and held <= reading <= held + 2)
+
+
 def _reanchor_session_score(
     stats: dict, prompt_visible_before: bool, score_before_int: int | None,
 ) -> int:
@@ -32,13 +46,14 @@ def _reanchor_session_score(
         # game made the real post-shot score of 1 look like increment
         # -6 on every later shot, so no make could ever be detected.
         stats["session_score"] = 0
-    elif score_before_int is not None and score_before_int > stats.get("session_score", 0):
+    elif _believe_score(
+        stats, score_before_int, stats.get("session_score", 0) + max(2, stats.get("unread_points", 0)),
+    ) and score_before_int >= stats.get("session_score", 0):
         # Re-anchor session_score from this shot's pre-OCR if it's higher
         # than what we knew. Catches off-bot scoring (user manually clicks
         # the game between shots, mid-session) so we don't credit the bot
         # for the user's points on the next shot.
         stats["session_score"] = score_before_int
-    if score_before_int is not None and score_before_int >= stats.get("session_score", 0):
         stats["unread_points"] = 0
     return stats.get("session_score", 0)
 
@@ -93,8 +108,6 @@ def _log_shot_result(
     # been worth 2, so one more point can show up in this shot's reading.
     max_inc = 2 + stats.get("unread_points", 0)
     plausible_inc = inferred_increment is not None and 1 <= inferred_increment <= max_inc
-    if score_after_int is not None:
-        stats["unread_points"] = 0
     trajectory_plausible = (
         ball_x_at_rim is None
         or hoop_x is None
@@ -118,13 +131,13 @@ def _log_shot_result(
     if life_lost is not None:
         changed = not life_lost
 
-    # Always advance the session score anchor when sa is higher — even if
-    # the per-shot increment is too big to attribute to this single shot.
-    # This way the live score display matches the in-game score, and
-    # subsequent shots get accurate increment math, even when OCR dropped
-    # out for some shots in between.
-    if score_after_int is not None and score_after_int > session_score and not life_lost:
+    # Advance the anchor when sa is higher, even past what this shot can have
+    # scored once a second reading backs it (_believe_score): OCR may have
+    # dropped out for some shots in between.
+    believed = _believe_score(stats, score_after_int, session_score + max_inc)
+    if believed and score_after_int > session_score and not life_lost:
         stats["session_score"] = score_after_int
+        stats["unread_points"] = 0
     elif life_lost is False:
         # A make whose score wasn't read: 1 point, maybe 2.
         stats["session_score"] += 1

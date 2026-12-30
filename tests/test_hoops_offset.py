@@ -781,6 +781,21 @@ def test_shots_without_score_region_are_numbered_and_alternate_the_back_rim_arm(
     assert arms == ["control", "nudge", "control", "nudge"]
 
 
+def test_a_score_misread_too_high_does_not_stick():
+    """Live 2026-12-30: 52 read as 527 before a shot, and the total stayed there."""
+    from minigames.hoops.make_detection import _log_shot_result
+    crop = _fake_score_crop(1)
+    stats = {"makes": 0, "attempts": 0, "session_score": 52}
+    _log_shot_result(stats, crop, crop, score_before_int=527, life_lost=False)
+    assert stats["session_score"] == 53
+    _log_shot_result(stats, crop, crop, score_before_int=54, score_after_int=55, life_lost=False)
+    assert stats["session_score"] == 55
+    # Two readings that agree are believed: a bot started in the middle of a game.
+    stats = {"makes": 0, "attempts": 0, "session_score": 0}
+    _log_shot_result(stats, crop, crop, score_before_int=43, score_after_int=45, life_lost=False)
+    assert stats["session_score"] == 45
+
+
 def test_the_hearts_settle_a_shot_whatever_the_score_reads():
     from minigames.hoops.make_detection import _log_shot_result
     crop = _fake_score_crop(1)

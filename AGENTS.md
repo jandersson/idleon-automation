@@ -263,7 +263,7 @@ investigations:
   from the game script and live in `minigames/hoops/physics.py`; see
   `docs/hoops_findings.md` ("The game's own physics"). Don't fit models
   to things the script already states. It has been the default aim since
-  its first live game (51 of 51, final score 88). After the first make, the
+  its first live game (51 of 51, final score 88; 81 of 81 over the first two). After the first make, the
   hearts decide make or miss (`made_source='lives'`), not the score OCR.
 
 ### Darts: established findings

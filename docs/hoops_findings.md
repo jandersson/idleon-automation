@@ -263,3 +263,12 @@ first make costs a heart, so counting hearts before and after gives the
 result (`made_source='lives'`). It agrees with the next score reading in 579
 of 580 past shots, and the odd one is a misread score. 126 past rows logged
 as misses were corrected this way.
+
+**Second game, same day:** `physics` made 30 of 30 (81 of 81 over both games,
+Wilson 95% CI 95.5-100%), but the game ended on 55. At 52 a star beside the
+digits made the score read as 527. The running score only goes up and gives
+the hoop's speed, so no later plan fitted and `make_prob` took the last four
+shots, missing three. A reading higher than the makes allow now has to be
+backed by the next one (`_believe_score`). Replaying the 91 recorded games
+with a start: the running score went impossibly high in 14 of them before,
+and is at most 1 too high, in 3, now.
