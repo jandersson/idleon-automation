@@ -208,7 +208,7 @@ make-rate only.
 
 The formulas are in the game script (`N.js` inside `app.asar`), so the shot
 can be simulated instead of learned. `minigames/hoops/physics.py` holds them.
-`s` is the score, `T` the game clock in degrees (1.3 every 20 ms = 65/s).
+`s` is the score, `T` the game clock in degrees (1.3 every 20 ms = 65/s; the aim still takes that for smooth, #130).
 
 | What | Rule |
 |---|---|
