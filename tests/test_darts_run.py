@@ -37,6 +37,7 @@ class Script:
             "commit_file_if_changed": lambda *a: self.events.append(("git", None)),
             "check_failsafe": lambda: None,
             "get_bounds": lambda title: (0, 0, 960, 572),
+            "window_covered_by": lambda title, bounds: None,
             "grab_region": lambda *a: FRAME,
             "get_region": lambda *a: None,
             "capture_region_gray": lambda *a: None,
@@ -203,3 +204,16 @@ def test_wind_change_line_tells_unreadable_from_calm(monkeypatch, tmp_path, caps
     bot.announce_wind_change(np.full((9, 9, 3), 90, np.uint8))
     db.close()
     assert f"changed (diff=90.0): {text}" in capsys.readouterr().out
+
+
+def test_five_misses_in_a_row_stop_the_physics_aim(monkeypatch, tmp_path):
+    monkeypatch.setattr(darts, "AIM", "physics")
+
+    def miss(bot, bounds, frame, seen_at):
+        bot._count_result(False, 0.0)
+        return True
+    monkeypatch.setattr(darts.DartsRun, "aim_by_physics", miss)
+    script = Script(monkeypatch, tmp_path, [(0.25, 0.5, None, 300)] * 20)
+    darts.run()
+    assert script.i == darts.MAX_MISSES_IN_A_ROW - 1
+    assert any("The game is still open" in str(text) for kind, text in script.events if kind == "print")

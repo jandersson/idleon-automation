@@ -19,7 +19,7 @@ from common.monitor import make_shot_dir, save_frame, save_meta
 from common.regions import get_region
 from common.score_diff import capture_region_gray, score_changed, score_region
 from common.session_log import session_log
-from common.window import get_bounds, WindowNotFoundError
+from common.window import get_bounds, window_covered_by, WindowNotFoundError
 from common.dart_trajectory import analyse_throw_dir, summarise_trajectory
 from common.git_info import current_code_commit
 from common.auto_commit import commit_file_if_changed
@@ -69,6 +69,7 @@ PHYSICS_MAX_RMS_DEG = 2.5     # a worse fit means the swing isn't what we think
 PHYSICS_LEAD_S = 0.06         # plan clicks no sooner than this
 PHYSICS_WAIT_CLICK_S = 0.12   # this close to the click, stop watching and wait
 PHYSICS_PATIENCE_S = 8.0      # without a throw for this long, use the other aim
+MAX_MISSES_IN_A_ROW = 5       # then something is being misread: stop, and leave the game its lives
 PHYSICS_COUNT_HITS_S = 5.0    # watch a game that was already running this long to count its hits
 
 # Template-match confidence threshold for the release pose. The hand sweeps
@@ -491,8 +492,9 @@ def _wind_columns(wind: tuple[float, float]) -> dict:
 
 
 def _platform_moved(before: np.ndarray, after: np.ndarray) -> bool | None:
-    """The thrower's platform moves on every hit and never on a miss (989 of
-    989 recorded throws). None when it isn't in both frames."""
+    """The thrower's platform never moves on a miss. It moves on a hit, but may
+    land where it was: late in a game it is pinned to the left edge. None when
+    it isn't in both frames."""
     if not physics.fits_window(before.shape[1], before.shape[0]):
         return None
     a, b = physics.find_platform(to_bgr(before))[0], physics.find_platform(to_bgr(after))[0]
@@ -534,6 +536,7 @@ class DartsRun:
     makes: int = 0
     attempts: int = 0
     streak: int = 0  # consecutive hits
+    misses_in_a_row: int = 0
     red_streak: int = 0  # consecutive bullseyes
     throws_taken: int = 0  # increments every throw, independent of score detection
     best_recent_conf: float = 0.0  # for visibility into how close the matcher is getting between shots
@@ -566,8 +569,22 @@ class DartsRun:
     plan: physics.Plan | None = None
     aiming_since: float = field(default_factory=time.time)
     throw_delays: list = field(default_factory=list)  # click -> throw, measured, s
-    flight_wind: dict = field(default_factory=dict)  # wind number -> wind seen in a flight, when the panel was misread
     told_wind: bool = False  # said that the wind can't be read, for this throw
+
+    def wait_until_uncovered(self, bounds: tuple[int, int, int, int]) -> bool:
+        """Wait while another window is in front of the game: the bot would
+        read that window and click on it. True when it had to wait."""
+        cover = window_covered_by(WINDOW_TITLE, bounds)
+        if cover is None:
+            return False
+        print(f"  [window] {cover!r} is in front of the game — waiting")
+        while window_covered_by(WINDOW_TITLE, bounds) is not None:
+            check_failsafe()
+            time.sleep(0.2)
+        print("  [window] the game is visible again")
+        self.arm_samples.clear()
+        self.last_pose_time = self.drought_start = self.aiming_since = time.time()
+        return True
 
     def announce_wind_change(self, frame: np.ndarray) -> None:
         # Wind-change watch. The game flips the wind panel (plus a "The
@@ -706,7 +723,7 @@ class DartsRun:
             self.platform, _ = physics.find_platform(bgr)
             self.plan = None
         if self.plan is None:  # the arrow may still be turning in the first frames
-            self.wind = self.flight_wind.get(self.makes // physics.WIND_LASTS_HITS) or physics.read_wind(bgr)
+            self.wind = physics.read_wind(bgr)
             if self.platform is not None and self.wind is None and not self.told_wind:
                 self.told_wind = True
                 print("  [physics] can't read the wind — the older aim takes this throw")
@@ -767,11 +784,6 @@ class DartsRun:
             frames = [cv2.imread(str(p)) for p in sorted(flight_dir.glob("flight_*.png"))[:22]]
             tips = physics.track_dart(to_bgr(before), frames, aimed.platform)
             thrown = physics.fit_throw(tips, aimed.platform, aimed.wind)
-            if thrown is not None and math.dist(thrown.wind, aimed.wind) > physics.WIND_MISREAD_MPH:
-                thrown = physics.fit_throw(tips, aimed.platform, thrown.wind, slack=100.0) or thrown
-                self.flight_wind[aimed.swing.hits // physics.WIND_LASTS_HITS] = thrown.wind
-                print("  [physics] the flight shows wind ({:+.1f}, {:+.1f}), not ({:+.1f}, {:+.1f}) — "
-                      "using that until it changes".format(*thrown.wind, *aimed.wind))
         except Exception as e:
             print(f"  [physics] measuring the flight failed (non-fatal): {e}")
             return columns
@@ -945,6 +957,7 @@ class DartsRun:
             flight_dir = make_shot_dir(MONITOR_DIR, self.throws_taken, prefix="throw")
         region = get_region(_HERE, "score", width, height)
         flight_crops = _watch_flight(poll.bounds, flight_dir, region)
+        self.wait_until_uncovered(poll.bounds)
         post_frame = grab_region(*poll.bounds)
         # Read the post-throw score from THIS frame (the one saved as
         # post_throw.png) rather than a fresh grab. A separate grab can
@@ -960,7 +973,7 @@ class DartsRun:
             diff_changed, diff_val = score_changed(score_before, score_after, threshold=SCORE_CHANGE_THRESHOLD)
         moved = _platform_moved(poll.frame, post_frame)
         if moved is not None:
-            diff_changed = moved
+            diff_changed = moved or bool(diff_changed)
         if diff_changed is not None:
             self._count_result(diff_changed, diff_val)
         score_columns = read_throw_score(score_before, flight_crops, score_after)
@@ -1022,6 +1035,7 @@ class DartsRun:
         """Count a throw as hit or miss."""
         self.attempts += 1
         diff = float("nan") if diff is None else diff
+        self.misses_in_a_row = 0 if changed else self.misses_in_a_row + 1
         if changed:
             self.makes += 1
             self.streak += 1
@@ -1126,6 +1140,13 @@ def _run_inner(
             print(e)
             time.sleep(1)
             continue
+
+        if bot.wait_until_uncovered(bounds):
+            continue
+        if AIM == "physics" and bot.misses_in_a_row >= MAX_MISSES_IN_A_ROW:
+            print(f"{MAX_MISSES_IN_A_ROW} misses in a row — stopping, something is being misread. "
+                  f"The game is still open. Final session: {bot.makes}/{bot.attempts} hits.")
+            return
 
         seen_at = time.time()
         frame = grab_region(*bounds)

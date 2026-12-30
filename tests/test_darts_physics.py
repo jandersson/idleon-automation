@@ -174,6 +174,7 @@ def bot(monkeypatch, tmp_path):
     for name, value in {
         "AIM": "physics", "time": Clock, "MONITOR_MODE": False, "MONITOR_FLIGHT": False,
         "crop_wind": lambda frame: None,
+        "window_covered_by": lambda title, bounds: None,
         "capture_region_gray": lambda *a: None, "get_region": lambda *a: None,
         "click": lambda x, y: b.clicks.append(now[0]),
         "grab_region": lambda *a: b.after,
@@ -237,23 +238,31 @@ def test_logged_wind_keeps_the_older_readers_terms():
     assert darts._wind_columns((0.0, 0.0)) == {"wind_speed": 0, "wind_angle_deg": None, "wind_x": 0.0, "wind_y": 0.0}
 
 
-def test_a_misread_wind_is_taken_from_the_flight(bot, monkeypatch, tmp_path):
-    true_wind = (9.0, -16.0)
-    swing = _swing(8)
-    angle = -30.0
-    xs, ys = P.fly(PLATFORM, angle, true_wind)
-    tips = [(float(x), float(y)) for x, y in zip(xs[10:100:7, 0], ys[10:100:7, 0])]
-    monkeypatch.setattr(P, "track_dart", lambda *a: tips)
-    aimed = darts.Aimed(PLATFORM, (0.0, 0.0), swing, P.Plan(T0, 5.0, angle, 324.0), T0)
-    bot._check_aim(aimed, _scene(0), tmp_path)
-    assert bot.flight_wind[1] == pytest.approx(true_wind, abs=1.0)  # hits 6 to 11
-    bot.makes = 8
-    bot.aim_by_physics(BOUNDS, _scene(0), T0)
-    assert bot.wind == bot.flight_wind[1]
-    bot.arm_samples.clear()
-    bot.makes = 12  # a new wind
-    bot.aim_by_physics(BOUNDS, _scene(0), T0)
-    assert bot.wind == (0.0, 0.0)
+def test_a_hit_that_leaves_the_platform_in_place_still_counts(bot, monkeypatch):
+    monkeypatch.setattr(darts, "capture_region_gray", lambda *a: np.zeros((9, 9), np.uint8))
+    monkeypatch.setattr(darts, "_crop_score", lambda *a: np.zeros((9, 9), np.uint8))
+    monkeypatch.setattr(darts, "score_changed", lambda *a, **k: (True, 21.0))
+    monkeypatch.setattr(darts, "read_throw_score", lambda *a: {"score_increment": 3, "stripe_color": "green", "bullseye": 0})
+    _watch(bot, 6.0)
+    assert bot.makes == 1
+
+
+def test_waits_while_another_window_is_in_front(bot, monkeypatch, capsys):
+    covered_until = T0 + 60
+    monkeypatch.setattr(darts, "window_covered_by", lambda title, bounds: "Claude" if bot.now[0] < covered_until else None)
+    monkeypatch.setattr(darts, "check_failsafe", lambda: None)
+    bot.arm_samples.append((T0, 0.0))
+    assert bot.wait_until_uncovered(BOUNDS)
+    assert bot.now[0] >= covered_until and bot.arm_samples == []
+    assert min(bot.last_pose_time, bot.aiming_since, bot.drought_start) >= covered_until  # not taken for game over
+    assert "'Claude' is in front of the game" in capsys.readouterr().out
+    assert not bot.wait_until_uncovered(BOUNDS)
+
+
+def test_counts_misses_in_a_row(bot):
+    for changed in (False, False, True, False, False, False):
+        bot._count_result(changed, 0.0)
+    assert bot.misses_in_a_row == 3
 
 
 def test_joins_a_running_game(bot):

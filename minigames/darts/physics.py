@@ -44,7 +44,6 @@ RING = np.array([0, 1, 2, 3, 2, 1, 0])  # per stripe, 3 = red
 RED_Y = (WIRES[2] + WIRES[3]) / 2
 # Hits after which gray, then tan, count as a miss.
 GRAY_BUSTS_AT, TAN_BUSTS_AT = 10, 26
-WIND_LASTS_HITS = 6
 
 # What a throw is worth to the planner. Red pays 5 and every third one in a
 # row adds 5 points and a life. A miss costs a life.
@@ -302,9 +301,6 @@ def track_dart(before: np.ndarray, frames: list[np.ndarray], platform: tuple[int
     return tips
 
 
-WIND_MISREAD_MPH = 4.0           # a flight this far from the panel's wind means the panel was misread
-
-
 class Thrown(NamedTuple):
     angle: float
     height: float                # where it reached the board, 9999 if it didn't
@@ -312,12 +308,9 @@ class Thrown(NamedTuple):
     rms: float
 
 
-def fit_throw(
-    tips: list[tuple[float, float]], platform: tuple[int, int], wind: tuple[float, float], slack: float = 3.0,
-) -> Thrown | None:
+def fit_throw(tips: list[tuple[float, float]], platform: tuple[int, int], wind: tuple[float, float]) -> Thrown | None:
     """The angle a dart left at, from its path. The wind may move a little from
-    the panel's reading, which is rounded: `slack` mph costs as much as a tip
-    1 px off. None when the path doesn't fit."""
+    the panel's reading, which is rounded. None when the path doesn't fit."""
     if len(tips) < 6:
         return None
     tx, ty = np.array(tips).T
@@ -325,7 +318,7 @@ def fit_throw(
     def error(q):
         xs, ys = fly(platform, q[0], (q[1], q[2]))
         off = np.interp(tx, xs[:, 0], ys[:, 0]) - ty
-        return np.append(off, [(q[1] - wind[0]) / slack, (q[2] - wind[1]) / slack])
+        return np.append(off, [(q[1] - wind[0]) / 3, (q[2] - wind[1]) / 3])
 
     grid = np.arange(-75.0, 35.0, 3.0)
     first = min(grid, key=lambda a: float((error((a, *wind)) ** 2).sum()))
