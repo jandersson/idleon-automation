@@ -1,8 +1,9 @@
 """Did the shot score? Make/miss verdicts for the hoops bot.
 
-The score OCR cross-checked against the ball's flight, plus the two signals
-that prove a shot logged as a miss actually went in (hoop respawn, next
-pre-read).
+A miss costs a life, so the hearts settle it. Before the first make there are
+none: then it is the score OCR cross-checked against the ball's flight, plus
+the two signals that prove a shot logged as a miss actually went in (hoop
+respawn, next pre-read).
 """
 from common.score_diff import score_changed
 from minigames.hoops.shot_log import CLEAN_MAKE_TOLERANCE, MAX_BACK_DRIFT_PX
@@ -53,6 +54,7 @@ def _log_shot_result(
     prompt_disappeared: bool = False,
     prompt_visible_before: bool = False,
     oval_active: bool = False,
+    life_lost: bool | None = None,
 ) -> tuple[bool | None, float | None, int | None]:
     """Print the score diff line and update stats. Returns
     (changed, diff, computed_increment) or (None, None, None) if either
@@ -65,6 +67,8 @@ def _log_shot_result(
     derive the increment.
 
     Rules:
+      - If `life_lost` is known, it decides: every miss costs a life. The
+        score below then only keeps the running total in step.
       - If `score_after_int` is None: count as miss (we can't confirm).
       - If `score_after_int <= session_score`: miss (no progress).
       - If `score_after_int - session_score` is 1 or 2 AND trajectory
@@ -111,23 +115,33 @@ def _log_shot_result(
     # shots 19/20 scored 20->21->22 but were logged as misses). The score
     # OCR is reliable there, so a clean +1/+2 increment IS the make signal.
     changed = plausible_inc and (trajectory_plausible or prompt_disappeared or oval_active)
+    if life_lost is not None:
+        changed = not life_lost
 
     # Always advance the session score anchor when sa is higher — even if
     # the per-shot increment is too big to attribute to this single shot.
     # This way the live score display matches the in-game score, and
     # subsequent shots get accurate increment math, even when OCR dropped
     # out for some shots in between.
-    if score_after_int is not None and score_after_int > session_score:
+    if score_after_int is not None and score_after_int > session_score and not life_lost:
         stats["session_score"] = score_after_int
+    elif life_lost is False:
+        # A make whose score wasn't read: 1 point, maybe 2.
+        stats["session_score"] += 1
+        stats["unread_points"] = stats.get("unread_points", 0) + 1
 
     if changed:
         stats["makes"] += 1
-        if oval_active and not trajectory_plausible:
+        if not plausible_inc:
+            label = "MAKE [no life lost]"
+        elif oval_active and not trajectory_plausible:
             label = f"MAKE (+{inferred_increment}) [oval — score increment accepted]"
         elif prompt_disappeared and not trajectory_plausible:
             label = f"MAKE (+{inferred_increment}) [prompt cleared — bank shot accepted]"
         else:
             label = f"MAKE (+{inferred_increment})"
+    elif life_lost:
+        label = "miss [life lost]"
     elif plausible_inc and not trajectory_plausible:
         label = "miss [OCR said make but ball overshot]"
     elif inferred_increment is not None and inferred_increment > 2:
@@ -240,15 +254,3 @@ def _score_implies_prev_make(
     if prev_made or prompt_visible or score_before_int is None:
         return False
     return 1 <= score_before_int - anchor <= 2
-
-
-def _lives_diff(before, after) -> float | None:
-    """Pixel diff of the lives-left crop across a shot, or None when there is
-    nothing to compare."""
-    # Only meaningful when the lives region is visibly populated (during
-    # pre-game or "Make a shot to start" screens it's blank, std() near
-    # zero).
-    if before is not None and after is not None:
-        if float(before.std()) >= 5.0 or float(after.std()) >= 5.0:
-            return score_changed(before, after)[1]
-    return None

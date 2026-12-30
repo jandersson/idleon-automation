@@ -7,8 +7,9 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 
 from common.templates import (
-    ScaleLockMatcher, TemplateCache, banner_visible, match_multiscale_center,
+    ScaleLockMatcher, TemplateCache, banner_visible, match_multiscale, match_multiscale_center,
 )
+from common.vision import to_bgr
 
 ASSETS = Path(__file__).parent / "assets"
 
@@ -48,48 +49,53 @@ def find_hoop(
 # to the full sweep, the rest cross-window-size simulation artifacts
 # (scripts/validate_hoops_scale_lock.py).
 #
-# find_rim deliberately stays on the FULL sweep: extreme-low-spawn rims
-# are clipped by the window's bottom edge and match at scale 0.6 with
-# conf ~0.45-0.55 while the session-native scales read ~0.25 (e.g.
-# monitor/shot_001_215852/flight_003.png, rim at (691,550)) — the very
-# case the 0.45 threshold exists for. A scale lock would blind 19 of 20
-# polls to those rims, and find_rim doesn't run on the steady-state tick
-# anyway (only between shots and on >=10 drift refresh).
+# find_rim stays on the full sweep: it runs between shots and on the hoop
+# sampler's throttle, not on every tick.
 _PLATFORM_MATCHER = ScaleLockMatcher()
 
 
+# The rim template's upper half: the orange ring, the net's top and a piece of
+# the backboard. A low hoop hangs past the window's bottom edge, where the
+# whole template drops to 0.45-0.55 and lands up to 20px off; this part still
+# matches at 0.99 (425 frames, 2026-12-30).
+RIM_TOP_ROWS = 30
+
+
 def find_rim(
-    frame: np.ndarray, threshold: float = 0.45
+    frame: np.ndarray, threshold: float = 0.8
 ) -> tuple[tuple[int, int] | None, float, float]:
-    """Match just the rim (orange ring + net + small piece of backboard).
+    """Find the rim and return the centre of the whole rim template, which can
+    lie below the window's edge.
 
     Why rim-only and not the full structure: the pole between the rim and
-    the playfield floor stretches based on rim height — long pole when the
-    rim is high, near-zero pole when the rim is low. A fixed-shape template
-    with the pole baked in fails for any rim_y other than the one the
-    template was cropped at. cv2.matchTemplate's multi-scale handles
-    *uniform* scaling, not per-component stretching.
+    the playfield floor stretches with rim height, and multi-scale matching
+    handles uniform scaling only. The rim sprite itself never deforms.
 
-    The rim sprite itself doesn't deform with rim_y, so a tight rim+net
-    crop matches at conf 0.99-1.00 across the full vertical range
-    (verified against rim_y=450, 518, and 537 frames).
+    The search starts at 40% of the width, not the middle: from score 10 the
+    hoop slides, and a far-left hoop crosses the middle of the window.
 
-    Threshold history:
-    - 0.7 originally
-    - 0.5 after a low-spawn near the EXIT button matched at conf 0.572
-    - 0.45 (2026-05-10) after another extreme low-spawn matched at
-      conf 0.49 and was rejected — visually clean rim, only 0.01 below
-      the cutoff. The session ended on the rim-missing timeout, wasting
-      an attempt. Noise floor (no rim present) is ~0.34, so 0.45 still
-      has comfortable headroom.
+    A visible rim matches at 0.96+; with the rim below the window the best
+    match elsewhere reaches 0.70.
     """
     bgr = cv2.cvtColor(frame, cv2.COLOR_BGRA2BGR)
     h, w = bgr.shape[:2]
     template = _load("rim.png")
-    center, val, scale = match_multiscale_center(bgr, template, region=(w // 2, 0, w, h))
-    if val < threshold:
+    corner, val, scale = match_multiscale(bgr, template[:RIM_TOP_ROWS], region=(w * 2 // 5, 0, w, h))
+    if corner is None or val < threshold:
         return None, val, scale
-    return center, val, scale
+    th, tw = (int(round(n * scale)) for n in template.shape[:2])
+    return (corner[0] + tw // 2, corner[1] + th // 2), val, scale
+
+
+def count_lives(frame: np.ndarray) -> int:
+    """Red hearts under "Lives Left": 0 before the first make and after the
+    last miss. shortcut: pixel box for the 960x572 window, scale it when the
+    game is played at another size (`physics.fits_window` gates this)."""
+    box = to_bgr(frame)[78:100, 840:925]
+    red = (box[:, :, 2] > 180) & (box[:, :, 1] < 90) & (box[:, :, 0] < 90)
+    n, _labels, stats, _centres = cv2.connectedComponentsWithStats(
+        cv2.dilate(red.astype(np.uint8), np.ones((2, 2), np.uint8)))
+    return sum(int(stats[i, cv2.CC_STAT_AREA]) > 40 for i in range(1, n))
 
 
 def find_platform(

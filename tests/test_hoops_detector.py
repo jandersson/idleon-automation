@@ -10,7 +10,7 @@ import cv2
 import numpy as np
 import pytest
 
-from minigames.hoops.detector import find_rim
+from minigames.hoops.detector import count_lives, find_rim
 
 
 HOOPS_ASSETS = Path(__file__).parent.parent / "minigames" / "hoops" / "assets"
@@ -53,3 +53,25 @@ def test_find_rim_rejects_blank_frame():
     pos, conf, _scale = find_rim(frame)
     assert pos is None
     assert conf < 0.7
+
+
+def test_find_rim_sees_a_hoop_left_of_the_middle():
+    pos, conf, _scale = find_rim(_frame_with_template_at("rim.png", 960, 572, (440, 300)))
+    assert conf > 0.95
+    assert pos == (485, 330)
+
+
+def test_find_rim_places_a_hoop_cut_off_by_the_bottom_edge():
+    full = _frame_with_template_at("rim.png", 960, 640, (700, 535))
+    pos, conf, _scale = find_rim(full[:572].copy())
+    assert conf > 0.95
+    assert pos == (745, 565)
+
+
+@pytest.mark.parametrize("lives", [0, 1, 2, 3])
+def test_count_lives(lives):
+    frame = np.full((572, 960, 4), 30, dtype=np.uint8)
+    frame[82:84, 845:847] = (120, 120, 255, 255)  # a star, not a heart
+    for i in range(lives):
+        frame[82:94, 851 + 21 * i:865 + 21 * i] = (0, 0, 230, 255)
+    assert count_lives(frame) == lives

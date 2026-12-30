@@ -87,7 +87,6 @@ MINIGAMES = [
             ("Score calibrate", "hoops-score-calibrate"),
             ("Pick score", "hoops-pick-score-region"),
             ("Pick game over", "hoops-pick-game-over"),
-            ("Pick lives", "hoops-pick-lives-region"),
         ],
         "bot_options": [
             {

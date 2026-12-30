@@ -42,10 +42,10 @@ from minigames.hoops.aim import (
     _retarget_within_bob,
 )
 from minigames.hoops.detector import (
-    find_rim, find_platform, find_game_over, find_game_prompt, track_ball_to_hoop,
+    count_lives, find_rim, find_platform, find_game_over, find_game_prompt, track_ball_to_hoop,
 )
 from minigames.hoops.make_detection import (
-    _classify_clean_make, _lives_diff, _log_shot_result, _respawn_implies_make,
+    _classify_clean_make, _log_shot_result, _respawn_implies_make,
     _score_implies_prev_make,
 )
 from minigames.hoops.motion import (
@@ -344,7 +344,7 @@ class _FiredShot:
     time_since_last_shot_ms: int | None
     prompt_visible_before: bool
     score_before: object
-    lives_before: object
+    lives_before: int
     shot_dir: Path | None
     fire: _Fire
     clicked_at: float
@@ -904,14 +904,13 @@ class _Session:
         shot_dir = make_shot_dir(MONITOR_DIR, shot_idx, prefix="shot") if MONITOR_MODE else None
         if shot_dir is not None:
             save_frame(shot_dir / "pre_shot.png", frame)
-        # Score/lives "before" are captured post-click: the in-game
+        # The score "before" is captured post-click: the in-game
         # score only updates after the ball lands (~2.9s later), so
         # the region still shows the pre-shot value.
         # Score region is loaded fresh from regions.json each shot (using current
         # window dims) so it survives the user resizing the game window between runs.
         # Pick via hoops-pick-score-region (writes regions.json directly).
         score_before = capture_region_gray(_HERE, "score", *self.window)
-        lives_before = capture_region_gray(_HERE, "lives", *self.window)
         random_delay(10, 40)
         self._record_shot_outcome(_FiredShot(
             idx=shot_idx,
@@ -919,7 +918,7 @@ class _Session:
             time_since_last_shot_ms=time_since_last_shot_ms,
             prompt_visible_before=prompt_visible_before,
             score_before=score_before,
-            lives_before=lives_before,
+            lives_before=count_lives(frame),
             shot_dir=shot_dir,
             fire=fire,
             clicked_at=clicked_at,
@@ -951,7 +950,6 @@ class _Session:
         hoop, target, fire, stats = self.hoop, self.target, shot.fire, self.stats
         self._capture_flight(shot.shot_dir)
         score_after = capture_region_gray(_HERE, "score", *self.window)
-        lives_after = capture_region_gray(_HERE, "lives", *self.window)
         # Re-check the prompt only if it was up before the shot — cheap to
         # skip the post grab + template match entirely when there's no
         # signal to derive.
@@ -973,6 +971,11 @@ class _Session:
         # a "make" with the ball flying 100+ px past the hoop is almost
         # certainly a tesseract misread.
         trajectory = _flight_trajectory(shot.shot_dir, hoop.x, hoop.y)
+        # Hearts are counted this late on purpose: right after the flight a
+        # slow miss may not have cost its life yet.
+        life_lost = None
+        if shot.lives_before and physics.fits_window(self.window[2], self.window[3]):
+            life_lost = count_lives(grab_region(*self.window)) < shot.lives_before
         anchor_before = stats["session_score"]
         # Oval phase (#59): in the 20-make oval the ball launches from a shifted
         # x, so the fixed-x trajectory check would veto real makes — let
@@ -988,6 +991,7 @@ class _Session:
             prompt_disappeared=prompt_disappeared,
             prompt_visible_before=shot.prompt_visible_before,
             oval_active=oval_active,
+            life_lost=life_lost,
         )
         # Clean-make filter for predictor training — see _classify_clean_make.
         # The prompt-disappeared signal deliberately plays no role here: it
@@ -997,7 +1001,6 @@ class _Session:
         )
         if clean_reject_reason:
             print(f"  [clean] make rejected for predictor: {clean_reject_reason}")
-        lives_diff = _lives_diff(shot.lives_before, lives_after)
         shot_row_id = log_shot(
             self.shot_db,
             session_started=self.session_started,
@@ -1018,7 +1021,7 @@ class _Session:
             made=int(bool(made)) if made is not None else None,
             shot_dir=str(shot.shot_dir) if shot.shot_dir is not None else None,
             perturbation=int(target.perturbation),
-            lives_diff=lives_diff,
+            made_source="lives" if life_lost is not None else None,
             window_w=int(self.window[2]),
             window_h=int(self.window[3]),
             score_before_int=score_before_int,
@@ -1039,9 +1042,6 @@ class _Session:
             **_motion_columns(self.range_samples, self.hoop_samples),
         )
         self.tracking.after_shot(made, shot.idx, hoop.x, trajectory)
-        # Print the lives tick if it happened (signal for bot watching).
-        if lives_diff is not None and lives_diff > 3:
-            print(f"  [lives] counter ticked down (diff={lives_diff:.1f})")
         if shot.shot_dir is not None:
             self._save_post_shot(shot.shot_dir, fire)
         # Remember the row so a hoop respawn before the next shot can
@@ -1049,6 +1049,7 @@ class _Session:
         self.last_shot = {
             "id": shot_row_id,
             "made": made,
+            "settled": life_lost is not None,
             "landing": trajectory["ball_landing_x"],
             "peak": trajectory["ball_peak_x"],
             "hoop_x": hoop.x,
@@ -1089,7 +1090,7 @@ class _Session:
         made (see _respawn_implies_make), retro-correct its row and the
         session stats."""
         last = self.last_shot
-        if last is None or not _respawn_implies_make(
+        if last is None or last["settled"] or not _respawn_implies_make(
             self.tracking.key, new_key, last["made"],
             self.stats["session_score"], self.hoop.conf,
         ):
@@ -1115,7 +1116,7 @@ class _Session:
         counterpart of the respawn signal (which is disabled there, since
         drift makes every detection look like a respawn)."""
         last = self.last_shot
-        if last is None or not _score_implies_prev_make(
+        if last is None or last["settled"] or not _score_implies_prev_make(
             last["made"], prompt_visible_before, score_before_int, self.stats["session_score"],
         ):
             return

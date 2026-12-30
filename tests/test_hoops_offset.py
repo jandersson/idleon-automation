@@ -773,7 +773,7 @@ def test_shots_without_score_region_are_numbered_and_alternate_the_back_rim_arm(
     arms = []
     for _ in range(4):
         session.target = main._Target(430, 30, 0, 30, "predictor", "up", True)
-        session.shoot(None, main._Fire(136, 430, 430, False, "up"))
+        session.shoot(np.zeros((572, 960, 4), np.uint8), main._Fire(136, 430, 430, False, "up"))
         arms.append(session.tracking.pending_nudge_arm)
     rows = db.execute("SELECT shot_idx, made FROM shots ORDER BY id").fetchall()
     db.close()
@@ -781,10 +781,15 @@ def test_shots_without_score_region_are_numbered_and_alternate_the_back_rim_arm(
     assert arms == ["control", "nudge", "control", "nudge"]
 
 
-def test_lives_diff_needs_a_populated_region():
-    from minigames.hoops.make_detection import _lives_diff
-    blank, digit = np.full((10, 20), 9, np.uint8), _fake_score_crop(1)
-    assert _lives_diff(None, digit) is None
-    assert _lives_diff(blank, blank) is None
-    assert _lives_diff(digit, digit) == 0.0
-    assert _lives_diff(blank, digit) > 3
+def test_the_hearts_settle_a_shot_whatever_the_score_reads():
+    from minigames.hoops.make_detection import _log_shot_result
+    crop = _fake_score_crop(1)
+    stats = {"makes": 0, "attempts": 0, "session_score": 72}
+    # Live 2026-12-30, 72 -> 74 -> 76: the 74 was never read, the 76 was.
+    assert _log_shot_result(stats, crop, crop, score_before_int=72, life_lost=False)[0]
+    assert stats["session_score"] == 73
+    assert _log_shot_result(stats, crop, crop, score_before_int=7, score_after_int=76, life_lost=False)[0]
+    assert (stats["session_score"], stats["unread_points"]) == (76, 0)
+    # A misread score can't turn a lost life into a make, or move the total.
+    assert not _log_shot_result(stats, crop, crop, score_after_int=78, life_lost=True)[0]
+    assert (stats["session_score"], stats["makes"], stats["attempts"]) == (76, 2, 3)
