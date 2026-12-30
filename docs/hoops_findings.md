@@ -203,3 +203,45 @@ slice the nudge can't safely touch); `lives_diff` is unusable so the
 cost asymmetry of a back-rim miss can't be measured from the DB (#99) —
 the user confirmed in-game it's just one miss, so #97 optimizes
 make-rate only.
+
+## The game's own physics (2026-12-30, #76, #59)
+
+The formulas are in the game script (`N.js` inside `app.asar`), so the shot
+can be simulated instead of learned. `minigames/hoops/physics.py` holds them.
+`s` is the score, `T` the game clock in degrees (1.3 every 20 ms = 65/s).
+
+| What | Rule |
+|---|---|
+| Platform y | `335 + 110 sin(1.1 T)` |
+| Platform x, from score 20 | `70 + 50 cos(1.1 T)` |
+| Hoop spawn | x 510-675; y 150-270 when x < 600, else 250-410 |
+| Hoop x, from score 10 | `± (40 + 50 s/(s+40))` px, `sin((0.5 + 2.1 s/(s+40)) T + 360 s/7)` |
+| Hoop y, from score 30 | `± (30 + 40 s/(s+40))` px, `cos((0.3 + 2.4 s/(s+40)) T + 360 s/7)` |
+| Launch | 0.5 s after the click: 3.9 px per 10 ms sideways, `0.7 cos(1.1 T) - 2.9` vertically, gravity 0.069 |
+| Collisions | 25 px from the net, right rim, backboard top, left rim, in that order; bounces keep 58% of the speed. The backboard's face returns 84% |
+| Points | 2 when the ball touched neither rim top nor backboard first, else 1 |
+
+What the replays of recorded shots showed:
+
+- **The rules are right.** From a measured ball path alone, the simulator
+  called 88% of 137 outcomes. Measured launch speeds span -3.62 to -2.16
+  against -3.60 to -2.20 by the formula, and the slide's amplitude agrees
+  within about 1 px.
+- **Timing was the still-hoop loss.** Of 571 shots below score 10, those that
+  score at every plausible delay made 88%, those that score at none 4%. Every
+  hoop has a scoring stretch at least 450 ms wide; the old aim often clicked
+  near its edge.
+- **The slide was the loss from score 10.** The ball arrives about 1.5 s after
+  release, and the hoop moves 40-50 px/s. With the slide in the simulation,
+  safe shots made 78% (n=45) and hopeless ones 5% (n=39).
+- **Makes from score 10 were under-logged.** 29 of 77 makes in those
+  recordings were logged as misses: the hoop jumped to a new spot after the
+  shot. Rates from `shots.db` at score 10+ before this date are too low, and
+  `make_prob` trained on those labels. A jump in hoop height now counts as a
+  make up to score 29.
+- **Prediction holds live.** Fitted on 3 s of a sliding hoop, platform and
+  hoop stayed within 1 px on average up to 12 s ahead.
+
+`HOOPS_PREDICTOR_KIND=physics` selects the planner. It clicks inside a
+scoring stretch, prefers clean 2-pointers, and measures the click->release
+delay from every flight (`release_delay_ms`).

@@ -100,7 +100,7 @@ uv run hoops-pick-game-over
 **Then run:** `uv run hoops`
 
 **Tuning knobs** in `minigames/hoops/main.py`:
-- `PREDICTOR_KIND` — how the launch height is chosen: `make_prob` (default) or one of the alternatives described above the constant. The launcher's dropdown and `HOOPS_PREDICTOR_KIND` override it.
+- `PREDICTOR_KIND` — how the launch height is chosen: `make_prob` (default), `physics` (the game's own formulas; handles the sliding hoop) or one of the alternatives described above the constant. The launcher's dropdown and `HOOPS_PREDICTOR_KIND` override it.
 - `Y_TOLERANCE`, `REQUIRED_DIRECTION`, `LOW_HOOP_DOWN_THRESHOLD`, `POST_SHOT_COOLDOWN` — firing-window controls.
 - `MONITOR_MODE` — set False to skip per-shot screenshot dumps.
 

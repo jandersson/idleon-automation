@@ -65,10 +65,12 @@ you care about specifics.
   live observation showed otherwise). The bot re-reads the hoop as the
   platform nears the target (`DRIFT_SCORE_MIN`,
   `DRIFT_REDETECT_APPROACH_PX`) and carries the offset over.
-- **At score ≥20**, the hoop motion gets more aggressive. The
-  same re-read applies, but the hoop keeps moving during the ~1.5s
-  flight, which the aim ignores (#76).
-- **At score ≥30**, the hoop moves on both axes. Not handled.
+- **At score ≥20**, the platform circles, and the hoop's slide keeps
+  getting faster and wider.
+- **At score ≥30**, the hoop moves on both axes.
+- The exact formulas are in `docs/hoops_findings.md` ("The game's own
+  physics"). The `physics` predictor handles all three stages; the others
+  aim at where the hoop is at the click.
 
 ## Scoring
 
@@ -122,6 +124,8 @@ you care about specifics.
 `common/predictor.py`. The default, `make_prob`, models the chance of a
 make from the hoop position, platform height and platform velocity, and
 falls back to a per-direction GP until enough shots carry a velocity.
+`physics` simulates the shot with the game's own formulas instead
+(`minigames/hoops/physics.py`) and falls back to `make_prob`.
 The alternatives (`knn`, `bivariate`, `gp`, `trajectory_*`) are described
 above the constant and in `docs/predictors.md`. Rows come from
 `minigames/hoops/shot_log.py`.
@@ -156,12 +160,11 @@ back into the predictor on next session.
 
 ## Open problems
 
-1. **Hoop drift during the flight** — the hoop is re-read just before
-   the shot, but it keeps moving for the ~1.5s the ball is in the air.
-   `hoop_vx` is logged for a lead (#76).
-2. **Oval phase after 20 makes** — the platform circles, so the aim
-   for a vertical bob doesn't apply. The bot only fires to collect data
-   there (#59).
+1. **Hoop drift during the flight** (#76) and the **oval phase after 20
+   makes** (#59) — solved in `physics.py`, which has not played a live
+   game yet. With `make_prob` both still cost shots.
+2. **`physics.py` only fits a 960x572 window.** Other sizes fall back to
+   `make_prob`.
 3. **Tesseract is unreliable on tiny pixel-art digits.** Multi-pass
    voting cuts most misreads but not all. The durable fix is template
    matching against pre-extracted digit PNGs (see

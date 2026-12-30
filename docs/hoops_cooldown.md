@@ -2,6 +2,8 @@
 
 Derived 2026-06-14 from 530 save observations (`minigames/hoops/assets/observations/cooldown.jsonl`, spanning 2026-05-24..06-14) plus an online sourcing pass and a darts cross-check. Referenced from `common/idleon_save.py` (`minigame_cooldown_ticks_for_plays`).
 
+**Update 2026-12-30:** the game script has the exact table. On leaving a game it sets `OLA[423]` to entry `min(6, OLA[424])` of `90 90 180 300 480 720 900 900` (ticks), so the quadratic below is only an approximation. `minigame_cooldown_ticks_for_plays` still uses it.
+
 ## Bottom line
 
 After the **Nth play of the day**, the game sets the minigame reset timer to:

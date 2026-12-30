@@ -259,6 +259,13 @@ investigations:
   don't re-enable big perturbations (capped ±32, in-band holds capped
   at 2). Follow-up model work: issue #38.
 
+- **The shot physics is known exactly** (2026-12-30): the formulas come
+  from the game script and live in `minigames/hoops/physics.py`; see
+  `docs/hoops_findings.md` ("The game's own physics"). Don't fit models
+  to things the script already states. Make rates at score 10+ in rows
+  before that date are too low (about a third of the makes were logged
+  as misses).
+
 ### Darts: established findings
 
 - **The stripe outcome IS steerable — vertically, via dy-at-fire**
