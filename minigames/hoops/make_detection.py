@@ -187,8 +187,10 @@ RESPAWN_MIN_MOVE_PX = 30   # score>=10 hoop drift is gradual; a respawn
 RESPAWN_MIN_CONF = 0.9     # don't trust a marginal rim match (extreme low
                            # spawns near the EXIT button match ~0.7) to
                            # rewrite history.
-RESPAWN_MAX_SCORE = 10     # at 10+ the hoop drifts between shots by design;
-                           # disable the signal entirely there.
+RESPAWN_MAX_SCORE = 10     # at 10+ the hoop slides sideways between shots, so
+                           # only a jump in height counts there.
+RESPAWN_MIN_Y_MOVE_PX = 6  # the height stays put until score 30
+RESPAWN_Y_MAX_SCORE = 30
 
 
 def _respawn_implies_make(
@@ -202,12 +204,14 @@ def _respawn_implies_make(
     (logged as miss / unknown) actually made. See guard rationale above."""
     if prev_key is None or last_made:
         return False
-    if session_score >= RESPAWN_MAX_SCORE:
+    if session_score >= RESPAWN_Y_MAX_SCORE:
         return False
     if new_conf < RESPAWN_MIN_CONF:
         return False
     dx = abs(new_key[0] - prev_key[0])
     dy = abs(new_key[1] - prev_key[1])
+    if session_score >= RESPAWN_MAX_SCORE:
+        return dy > RESPAWN_MIN_Y_MOVE_PX
     return max(dx, dy) > RESPAWN_MIN_MOVE_PX
 
 

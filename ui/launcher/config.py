@@ -93,7 +93,7 @@ MINIGAMES = [
             {
                 "label": "Predictor",
                 "env": "HOOPS_PREDICTOR_KIND",
-                "values": ["make_prob", "gp", "knn", "bivariate", "trajectory_knn", "trajectory_gp", "trajectory_rf"],
+                "values": ["physics", "make_prob", "gp", "knn", "bivariate", "trajectory_knn", "trajectory_gp", "trajectory_rf"],
                 "default": "make_prob",
             },
         ],

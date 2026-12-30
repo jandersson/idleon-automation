@@ -141,6 +141,33 @@ def find_game_prompt(
     return banner_visible(frame, _templates.optional(ASSETS / "game_prompt.png"), threshold)
 
 
+def track_ball_to_hoop(shot_dir: Path, hoop_x: int, max_frames: int = 32) -> list[tuple[float, float]]:
+    """Centres (x, y) of the whole ball in a shot's flight frames, from the
+    launch until it nears the hoop. Unlike find_ball it needs no motion mask,
+    since nothing else orange is in that part of the screen, so the centre is
+    exact to about a pixel. Skips frames where the title bar or the search
+    edge clips the ball."""
+    x0, y0, x1 = 160, 33, hoop_x - 60
+    balls = []
+    for path in sorted(shot_dir.glob("flight_*.png"))[:max_frames]:
+        frame = cv2.imread(str(path))
+        if frame is None:
+            continue
+        hsv = cv2.cvtColor(frame[y0:560, x0:x1], cv2.COLOR_BGR2HSV)
+        mask = cv2.inRange(hsv, np.array([3, 110, 100]), np.array([24, 255, 255]))
+        mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((9, 9), np.uint8))
+        n, _labels, stats, _centres = cv2.connectedComponentsWithStats(mask)
+        if n < 2:
+            continue
+        x, y, w, h, area = max(stats[1:], key=lambda s: s[4])
+        if area < 600 or not (28 <= w <= 50 and 28 <= h <= 50):
+            continue
+        if x < 2 or y < 2 or x + w > mask.shape[1] - 2:
+            continue
+        balls.append((float(x + w / 2 + x0), float(y + h / 2 + y0)))
+    return balls
+
+
 def find_ball(
     frame: np.ndarray,
     search_x0: int,

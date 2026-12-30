@@ -163,6 +163,9 @@ _LATE_COLUMNS = [
     # sweep perturbation. NULL on every other shot. Lets a powered
     # nudge-vs-control comparison accumulate before the nudge becomes default.
     ("back_rim_recovery", "TEXT"),
+    # Click -> ball release in ms, measured from the flight on shots aimed by
+    # physics.py. The next session starts from these.
+    ("release_delay_ms", "INTEGER"),
 ]
 
 
@@ -405,6 +408,15 @@ def fetch_clean_trajectories_vy(
         if arrival is not None:
             out.append((float(hy), float(hx), float(py), float(vy), float(arrival)))
     return out
+
+
+def fetch_release_delays(conn: sqlite3.Connection, limit: int = 15) -> list[int]:
+    """The latest measured click->release delays in ms, oldest first."""
+    rows = conn.execute(
+        'SELECT release_delay_ms FROM shots WHERE release_delay_ms IS NOT NULL '
+        'ORDER BY id DESC LIMIT ?', (limit,),
+    ).fetchall()
+    return [r[0] for r in reversed(rows)]
 
 
 def fetch_vy_labeled(

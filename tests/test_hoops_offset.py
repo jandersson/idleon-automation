@@ -500,8 +500,8 @@ def test_respawn_signal_guards():
     # Small movement: detector jitter or score>=10 drift, not a respawn.
     near = (700 + RESPAWN_MIN_MOVE_PX, 450)
     assert not _respawn_implies_make(prev, near, False, 3, 0.99)
-    # Score >= 10: the hoop drifts by design; signal disabled.
-    assert not _respawn_implies_make(prev, far, False, RESPAWN_MAX_SCORE, 0.99)
+    # Score >= 10: the hoop slides sideways, so only a change in height counts.
+    assert not _respawn_implies_make(prev, (600, 450), False, RESPAWN_MAX_SCORE, 0.99)
     # Marginal rim match (extreme low spawn) must not rewrite history.
     assert not _respawn_implies_make(prev, far, False, 3, 0.7)
 

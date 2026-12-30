@@ -22,6 +22,7 @@ from ui.launcher import config, process, state, theme
 PREDICTOR_CARD_SPECS = [
     ("gp",             "🧠", "GP",     "#8b7bf0"),
     ("make_prob",      "🎲", "P(make)", "#e2566c"),
+    ("physics",        "🍎", "Physics", "#f2c14e"),
     ("knn",            "🎯", "KNN",    "#4aa3df"),
     ("bivariate",      "📐", "Biv",    "#34c3b5"),
     ("trajectory_knn", "📍", "T-KNN",  "#ff9f43"),

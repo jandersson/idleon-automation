@@ -8,6 +8,7 @@ issue #37.
 """
 import os
 import sqlite3
+import statistics
 import time
 import sys
 from collections import deque
@@ -24,7 +25,11 @@ from common.monitor import make_shot_dir, save_frame, save_meta
 from common.score_diff import capture_region_gray
 from common.session_log import session_log
 from common.git_info import current_code_commit
-from minigames.hoops.shot_log import open_db, log_shot, set_make, fetch_makes, fetch_clean_trajectories, fetch_vy_labeled
+from minigames.hoops import physics
+from minigames.hoops.shot_log import (
+    open_db, log_shot, set_make, fetch_makes, fetch_clean_trajectories, fetch_release_delays,
+    fetch_vy_labeled,
+)
 from common.predictor import fit_knn, fit_bivariate, fit_gp, fit_trajectory_knn, fit_trajectory_gp, fit_trajectory_rf, fit_make_prob
 from common.auto_commit import commit_file_if_changed
 from minigames.hoops.review_nag import maybe_print_nag
@@ -36,7 +41,9 @@ from minigames.hoops.aim import (
     _clamp_to_bob, _compute_offset, _explore_target, _perturbation_for, _predicted_std,
     _retarget_within_bob,
 )
-from minigames.hoops.detector import find_rim, find_platform, find_game_over, find_game_prompt
+from minigames.hoops.detector import (
+    find_rim, find_platform, find_game_over, find_game_prompt, track_ball_to_hoop,
+)
 from minigames.hoops.make_detection import (
     _classify_clean_make, _lives_diff, _log_shot_result, _respawn_implies_make,
     _score_implies_prev_make,
@@ -137,6 +144,14 @@ Y_TOLERANCE = 6
 #                       the per-direction regressors until the labeled-
 #                       vy data floor is met. See GitHub issue #38.
 #
+#   "physics"         — the game's own formulas (physics.py): simulates
+#                       the shot for every click time ahead and clicks
+#                       in the middle of a scoring stretch. Handles the
+#                       sliding hoop (score 10+) and the circling
+#                       platform (20+). Falls back to make_prob while
+#                       it can't fit the motion or the window is
+#                       another size.
+#
 # The launcher's Bots tab exposes a Predictor dropdown that sets the
 # HOOPS_PREDICTOR_KIND env var; this constant is the default when the
 # env var is unset (e.g. running `uv run hoops` directly).
@@ -147,6 +162,18 @@ Y_TOLERANCE = 6
 # (n=132). Per-session rates 57-77% with no decay. Measured by
 # scripts/check_38_promotion.py.
 PREDICTOR_KIND = os.environ.get("HOOPS_PREDICTOR_KIND", "make_prob")
+
+# Physics aim: how much motion to watch before planning, how far ahead to
+# look, and when to give up and let make_prob take the shot.
+PHYSICS_BOB_SPAN_S = 1.5
+PHYSICS_HOOP_STILL_SPAN_S = 0.6
+PHYSICS_HOOP_SLIDE_SPAN_S = 2.5
+PHYSICS_MAX_RMS_PX = 5.0
+PHYSICS_LEAD_S = 0.6         # planning takes up to ~0.3s; never plan a click sooner
+PHYSICS_HORIZON_S = 8.0      # with the watching before it, stays inside the patience
+PHYSICS_REPLAN_S = 1.5       # refresh a sliding hoop's plan this often
+PHYSICS_WAIT_CLICK_S = 0.35  # sleep to the click when it is this close
+PHYSICS_PATIENCE_S = 15.0    # leaves make_prob time to shoot before NO_SHOT_BAIL_S
 
 # Required direction of platform motion to fire. "up", "down", or "any".
 # Back to "up" after dir=down sweep on hoop_y=448: offsets 60->10 all hit
@@ -285,7 +312,7 @@ class _Target:
     offset: int
     perturbation: int
     predicted_offset: int
-    target_source: str   # "predictor" | "sweep" | "explore" | "model"
+    target_source: str   # "predictor" | "sweep" | "explore" | "model" | "physics"
     required_dir: str
     predictor_fit: bool  # whether a fitted predictor (vs cold start) aimed this
     # Back-rim recovery A/B arm (#97): "nudge" | "control" | None. Non-None
@@ -320,6 +347,7 @@ class _FiredShot:
     lives_before: object
     shot_dir: Path | None
     fire: _Fire
+    clicked_at: float
 
 
 @dataclass
@@ -331,6 +359,7 @@ class _Session:
     code_commit: str | None
 
     window: tuple[int, int, int, int] = (0, 0, 0, 0)  # left, top, width, height
+    frame_at: float = 0.0  # when the current frame was grabbed
     tick: int = 0  # for the every-Nth-tick game-over check
     go_nearmiss_saved: bool = False  # one game-over near-miss frame saved per run
     oval_announced: bool = False  # print the 20-make oval transition once (#59)
@@ -352,6 +381,12 @@ class _Session:
     # path that locks hoop_x at target-set is unchanged.
     hoop_samples: deque[tuple[float, int, int]] = field(default_factory=lambda: deque(maxlen=200))
     last_hoop_sample: float = 0.0
+    # Physics aim: the bob fit, the planned click, and measured click->release
+    # delays (newest last).
+    bob: physics.Sine | None = None
+    plan: physics.Plan | None = None
+    planned_at: float = 0.0
+    release_delays: deque[float] = field(default_factory=lambda: deque(maxlen=15))
     # Fire-window diagnostics. Reset every range-log window so we see a rate
     # rather than a monotonically-growing total. y_open = py near target_y.
     last_range_log: float = field(default_factory=time.time)
@@ -606,7 +641,7 @@ class _Session:
         self.platform_missing_since = None
         px, py = platform_pos
         self.platform_history.append(py)
-        self.range_samples.append((time.time(), px, py))
+        self.range_samples.append((self.frame_at, px, py))
         return px, py
 
     def sample_hoop_motion(self, frame) -> None:
@@ -616,7 +651,7 @@ class _Session:
         # on a throttle into its own buffer — purely for the hoop_vx /
         # oscillation-range diagnostics logged per shot; the aim is untouched.
         # Reuses `frame` already grabbed this tick (no extra capture).
-        now = time.time()
+        now = self.frame_at
         if now - self.last_hoop_sample >= HOOP_SAMPLE_INTERVAL_S:
             pos, _conf, _scale = find_rim(frame)
             if pos is not None:
@@ -730,6 +765,97 @@ class _Session:
                   f"collect 2-D state (aim model TODO, #59)")
         return oval_active
 
+    # --- physics aim ------------------------------------------------------
+
+    def aiming_by_physics(self) -> bool:
+        return (
+            PREDICTOR_KIND == "physics"
+            and physics.fits_window(self.window[2], self.window[3])
+            and time.time() - self.target_set_at < PHYSICS_PATIENCE_S
+        )
+
+    def physics_fire(self) -> _Fire | None:
+        """Plan the click, wait for it, and return the shot when it's time."""
+        now = time.time()
+        plan = self.plan
+        if plan is not None and now > plan.click_at + 0.03:
+            plan = self.plan = None  # a slow tick ran past it
+        sliding = plan is not None and now - self.planned_at > PHYSICS_REPLAN_S and self._hoop_slides()
+        if plan is None or (sliding and plan.click_at - now > PHYSICS_LEAD_S + 0.2):
+            plan = self.plan = self._plan_click(now) or plan
+        if plan is None or plan.click_at - time.time() > PHYSICS_WAIT_CLICK_S:
+            return None
+        time.sleep(max(0.0, plan.click_at - time.time()))
+        py = round(self.bob.at(plan.click_at))
+        direction = "down" if self.bob.at(plan.click_at + 0.05) > self.bob.at(plan.click_at) else "up"
+        # The hoop is where the ball will meet it: that is what this shot was
+        # aimed at, and what the outcome checks compare the ball with.
+        self.hoop = self.hoop._replace(x=round(plan.arrival_x))
+        self.target = _Target(
+            target_y=py, offset=py - self.hoop.y, perturbation=0, predicted_offset=py - self.hoop.y,
+            target_source="physics", required_dir=direction, predictor_fit=True,
+        )
+        return _Fire(self.range_samples[-1][1], py, py, False, direction)
+
+    def _hoop_slides(self) -> bool:
+        xs = [s[1] for s in self.hoop_samples]
+        return self.stats["session_score"] >= DRIFT_SCORE_MIN or (bool(xs) and max(xs) - min(xs) > 4)
+
+    def _platform_circles(self) -> bool:
+        """Whether the platform moves sideways too (score 20+). _oval_active
+        answers the same from the whole buffer, seconds later."""
+        end = self.range_samples[-1][0]
+        xs = [x for t, x, _y in self.range_samples if end - t <= 2.0]
+        return max(xs) - min(xs) > 6
+
+    def _plan_click(self, now: float) -> physics.Plan | None:
+        """Fit the motion seen so far and plan a click; None = keep watching."""
+        recent = [(t, y) for t, _x, y in self.range_samples if now - t <= 15.0]
+        if not recent or recent[-1][0] - recent[0][0] < PHYSICS_BOB_SPAN_S or len(recent) < 12:
+            return None
+        # A pause for the last flight may sit inside the buffer; the bob runs
+        # on through it, so the old samples still count.
+        self.bob = physics.fit_sine(recent, physics.BOB_W, physics.BOB_AMP)
+        sliding = self._hoop_slides()
+        hoops = list(self.hoop_samples)
+        need = PHYSICS_HOOP_SLIDE_SPAN_S if sliding else PHYSICS_HOOP_STILL_SPAN_S
+        if len(hoops) < 4 or hoops[-1][0] - hoops[0][0] < need:
+            return None
+        hoop_x = physics.still(statistics.median(s[1] for s in hoops))
+        hoop_y = physics.still(statistics.median(s[2] for s in hoops))
+        score = max(self.stats["session_score"], DRIFT_SCORE_MIN)
+        if sliding:
+            hoop_x = physics.fit_sine([(t, x) for t, x, _y in hoops], *physics.hoop_x_motion(score))
+            ys = [s[2] for s in hoops]
+            if max(ys) - min(ys) > 4:
+                hoop_y = physics.fit_sine([(t, y) for t, _x, y in hoops], *physics.hoop_y_motion(score))
+        if max(self.bob.rms, hoop_x.rms, hoop_y.rms) > PHYSICS_MAX_RMS_PX:
+            return None
+        delay = statistics.median(self.release_delays) if self.release_delays else physics.DEFAULT_DELAY_S
+        plan = physics.plan_shot(
+            self.bob, hoop_x, hoop_y, time.time() + PHYSICS_LEAD_S, PHYSICS_HORIZON_S, delay,
+            moving_x=self._platform_circles(),
+        )
+        self.planned_at = time.time()
+        if plan is not None:
+            print(f"  [physics] click in {plan.click_at - time.time():.1f}s for {plan.points} pt, "
+                  f"margin {plan.margin_s * 1000:.0f}ms, hoop x {hoop_x.at(now):.0f} -> {plan.arrival_x:.0f}, "
+                  f"fit bob {self.bob.rms:.1f}px hoop {hoop_x.rms:.1f}px, delay {delay * 1000:.0f}ms")
+        return plan
+
+    def _measure_release_delay(self, shot: _FiredShot) -> int | None:
+        """Learn the click->release delay from this flight, in ms."""
+        if self.target.target_source != "physics" or shot.shot_dir is None:
+            return None
+        balls = track_ball_to_hoop(shot.shot_dir, self.hoop.x)
+        delay = physics.measure_delay(balls, self.bob, shot.clicked_at, self._platform_circles())
+        if delay is None:
+            print(f"  [physics] release delay not measured ({len(balls)} ball positions)")
+            return None
+        self.release_delays.append(delay)
+        print(f"  [physics] release {delay * 1000:.0f}ms after the click")
+        return round(delay * 1000)
+
     # --- shooting ---------------------------------------------------------
 
     def shoot(self, frame, fire: _Fire) -> None:
@@ -758,6 +884,7 @@ class _Session:
         # implicit dependency on the rim detector for the click
         # target, and eliminates corner-case "click at extreme
         # screen position" risks.
+        clicked_at = time.time()
         click(left + width // 2, top + height // 2)
         # "Make a shot to start the game!" prompt state at fire
         # time — the in-game signal that this is the first shot of
@@ -795,6 +922,7 @@ class _Session:
             lives_before=lives_before,
             shot_dir=shot_dir,
             fire=fire,
+            clicked_at=clicked_at,
         ))
         self.platform_history.clear()
         # Clear the hoop buffer too: the hoop teleports to a new x on
@@ -805,6 +933,7 @@ class _Session:
         self.last_hoop_sample = 0.0
         self.prev_py = None
         self.target = None  # re-detect hoop after it repositions
+        self.plan = None
         # Force the game-over check on the very next iteration:
         # a life-losing shot is the only thing that triggers the
         # ~3-4s game-over banner, and _record_shot_outcome just
@@ -905,6 +1034,7 @@ class _Session:
             prompt_up=int(bool(shot.prompt_visible_before)),
             target_source=target.target_source,
             back_rim_recovery=target.back_rim_recovery,
+            release_delay_ms=self._measure_release_delay(shot),
             **trajectory,
             **_motion_columns(self.range_samples, self.hoop_samples),
         )
@@ -1008,6 +1138,7 @@ def _run_inner(session_started: str, shot_db, predictors: dict, code_commit: str
     print(f"Hoops bot starting — tracking window {WINDOW_TITLE!r}. Move mouse to a corner to abort.")
     time.sleep(2)
     session = _Session(session_started, shot_db, predictors, code_commit)
+    session.release_delays.extend(ms / 1000 for ms in fetch_release_delays(shot_db))
 
     while True:
         check_failsafe()
@@ -1018,6 +1149,7 @@ def _run_inner(session_started: str, shot_db, predictors: dict, code_commit: str
             time.sleep(1)
             continue
 
+        session.frame_at = time.time()
         frame = grab_region(*session.window)
         if session.game_is_over(frame) or session.stuck_without_shots(frame):
             return
@@ -1039,6 +1171,11 @@ def _run_inner(session_started: str, shot_db, predictors: dict, code_commit: str
         px, py = platform
 
         session.sample_hoop_motion(frame)
+        if session.aiming_by_physics():
+            fire = session.physics_fire()
+            if fire is not None:
+                session.shoot(frame, fire)
+            continue
         session.log_platform_range()
         session.follow_drifting_hoop(frame, py)
         session.pull_target_off_bob_extreme()
@@ -1073,7 +1210,7 @@ def run():
             predictors = {
                 d: _fit_predictor(shot_db, d) for d in ("up", "down")
             }
-            if PREDICTOR_KIND == "make_prob":
+            if PREDICTOR_KIND in ("make_prob", "physics"):
                 # The classifier ranks live (platform_y, vy, dir)
                 # candidates; the per-direction predictors above stay as
                 # the cold-start / thin-buffer fallback.
@@ -1093,8 +1230,8 @@ def run():
 def _fit_predictor(shot_db, direction: str):
     """Fit the PREDICTOR_KIND model on rows for one firing direction.
     Returns None (cold start) when too few samples exist. make_prob's
-    per-direction fallback uses gp."""
-    kind = "gp" if PREDICTOR_KIND == "make_prob" else PREDICTOR_KIND
+    per-direction fallback uses gp, and so does physics."""
+    kind = "gp" if PREDICTOR_KIND in ("make_prob", "physics") else PREDICTOR_KIND
     if kind in ("trajectory_knn", "trajectory_gp", "trajectory_rf"):
         # All trajectory predictors learn from every shot (make or miss)
         # and use the same input schema (4-tuple with arrival_x) and
