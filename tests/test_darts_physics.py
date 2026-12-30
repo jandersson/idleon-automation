@@ -14,9 +14,14 @@ T0 = 1_800_000_000.0  # time.time() scale
 PLATFORM = (300, 340)
 
 
-def _swing(hits, phase=0.0):
+def _swing(hits, phase=0.0, tick=0.007):
     amp, speed = P.swing_motion(hits)
-    return P.Swing(amp, speed, phase, 0.0, hits)
+    return P.Swing(amp, speed, phase, 0.0, hits, tick)
+
+
+def _shown(swing, t):
+    """The arm as the game shows it: still for a tick, then a jump."""
+    return swing.at(swing.tick + P.TICK_S * np.rint((t - swing.tick) / P.TICK_S))
 
 
 @pytest.mark.parametrize("hits, amp, per_second", [(0, 38, 97.5), (25, 44.8, 165.75), (125, 50.1, 265.4)])
@@ -34,10 +39,25 @@ def test_fit_swing_predicts_ahead_from_part_of_a_swing():
     assert np.abs(fit.at(T0 + ahead) - truth.at(ahead)).max() < 1.5
 
 
+@pytest.mark.parametrize("hits", [0, 30, 150, 600])
+def test_fit_swing_finds_the_ticks(hits):
+    """An arm that stands still between ticks: where they are, and the angle
+    of each one seconds later."""
+    truth = _swing(hits, 77.0, tick=0.0034)
+    rng = np.random.default_rng(3)
+    t = np.cumsum(rng.uniform(0.010, 0.017, 60))
+    fit = P.fit_swing([(T0 + x, _shown(truth, x) + rng.normal(0, 0.15)) for x in t], hits)
+    assert fit.rms < 0.3
+    off = (fit.tick - T0 - truth.tick + P.TICK_S / 2) % P.TICK_S - P.TICK_S / 2
+    assert abs(off) < 0.004
+    ticks = np.arange(100, 200) * P.TICK_S
+    assert np.abs(fit.at(fit.tick + ticks) - truth.at(fit.tick - T0 - off + ticks)).max() < 1.0
+
+
 def test_a_wrong_hit_count_shows_in_the_fit():
     truth = _swing(40)
-    samples = [(T0 + x, truth.at(x)) for x in np.arange(0, 1.5, 0.02)]
-    assert P.fit_swing(samples, 40).rms < 0.3 < 2.5 < P.fit_swing(samples, 5).rms
+    samples = [(T0 + x, _shown(truth, x)) for x in np.arange(0, 1.5, 0.017)]
+    assert P.fit_swing(samples, 40).rms < 0.3 < darts.PHYSICS_MAX_RMS_DEG < P.fit_swing(samples, 5).rms
 
 
 @pytest.mark.parametrize("y, hits, ring", [
@@ -48,15 +68,14 @@ def test_ring_at(y, hits, ring):
     assert P.ring_at(y, hits) == ring
 
 
-@pytest.mark.parametrize("hits", [0, 12, 40, 100])
+@pytest.mark.parametrize("hits", [0, 12, 40, 100, 300, 800])
 @pytest.mark.parametrize("wind", [(0.0, 0.0), (9.0, 4.0), (6.0, -8.0)])
-def test_planned_throw_scores(hits, wind):
-    """Landing 5ms early or late still scores, and on time it is the middle."""
+def test_planned_throw_hits_red_wherever_the_click_lands_in_its_tick(hits, wind):
     swing = _swing(hits, 200.0)
-    plan = P.plan_throw(swing, PLATFORM, wind, 0.0, 360 / swing.speed, 0.015)
-    lands = P.landing_heights(PLATFORM, swing.at(plan.click_at + 0.015 + np.array([-0.005, 0.0, 0.005])), wind)
-    rings = [P.ring_at(float(y), hits) for y in lands]
-    assert rings[1] == 3 and None not in rings
+    plan = P.plan_throw(swing, PLATFORM, wind, 0.0, max(3.0, 360 / swing.speed), 0.021)
+    landed = plan.click_at + 0.021 + np.array([-0.009, 0.0, 0.009])
+    lands = P.landing_heights(PLATFORM, _shown(swing, landed), wind)
+    assert [P.ring_at(float(y), hits) for y in lands] == [3, 3, 3]
 
 
 def test_wind_down_lands_lower():
@@ -67,13 +86,14 @@ def test_wind_down_lands_lower():
 def test_flight_gives_back_the_angle_and_the_delay():
     swing = _swing(20, -37.0)
     clicked = 0.3
-    angle = float(swing.at(clicked + 0.02))
+    angle = float(_shown(swing, clicked + 0.02))
     xs, ys = P.fly(PLATFORM, angle, (5.0, 3.0))
     tips = [(float(x), float(y)) for x, y in zip(xs[10:105:8, 0], ys[10:105:8, 0])]
     thrown = P.fit_throw(tips, PLATFORM, (4.5, 3.4))  # the panel is a little off
     assert thrown.angle == pytest.approx(angle, abs=0.3)
     assert thrown.height == pytest.approx(P.landing_heights(PLATFORM, np.array([angle]), (5.0, 3.0))[0], abs=3)
-    assert P.measure_delay(swing, clicked, thrown.angle) == pytest.approx(0.02, abs=0.004)
+    assert P.measure_delay(swing, clicked, thrown.angle) == pytest.approx(0.027)  # to the middle of that tick
+    assert P.measure_delay(swing, clicked, float(_shown(swing, clicked + 0.04))) == pytest.approx(0.047)
 
 
 def test_paths_that_are_not_a_dart_are_rejected():
@@ -81,9 +101,10 @@ def test_paths_that_are_not_a_dart_are_rejected():
     assert P.fit_throw([(450, 300)], PLATFORM, (0.0, 0.0)) is None
 
 
-def test_measure_delay_is_none_at_the_turn_of_the_swing():
+def test_measure_delay_is_none_when_two_ticks_or_none_have_the_angle():
     swing = _swing(20, 90.0)  # at its lowest point at t=0
     assert P.measure_delay(swing, 0.0, float(swing.at(0.0))) is None
+    assert P.measure_delay(_swing(200), 0.0, float(_swing(200).at(0.017))) is None  # halfway two ticks
 
 
 def _scene(angle):
@@ -149,8 +170,8 @@ def test_no_arrow_is_calm_and_an_unreadable_panel_is_none():
 def test_counts_the_hits_of_a_running_game():
     truth = _swing(73, 10.0)
     rng = np.random.default_rng(2)
-    samples = [(T0 + x, truth.at(x) + rng.normal(0, 0.4)) for x in np.arange(0, 5, 0.03)]
-    assert P.count_hits(samples).hits == pytest.approx(73, abs=2)
+    samples = [(T0 + x, _shown(truth, x) + rng.normal(0, 0.15)) for x in np.arange(0, 5, 0.017)]
+    assert P.count_hits(samples, 200).hits == 73
     assert P.count_hits([(T0 + x, 30 * (k % 2)) for k, x in enumerate(np.arange(0, 5, 0.03))], 80) is None
 
 
@@ -188,10 +209,10 @@ def bot(monkeypatch, tmp_path):
 BOUNDS = (0, 0, 960, 572)
 
 
-def _watch(bot, seconds, scene=None, step=0.03):
+def _watch(bot, seconds, scene=None, step=0.013):
     end = bot.now[0] + seconds
     while bot.now[0] < end and not bot.clicks:
-        frame = _scene(float(bot.truth.at(bot.now[0]))) if scene is None else scene
+        frame = _scene(float(_shown(bot.truth, bot.now[0]))) if scene is None else scene
         if not bot.aim_by_physics(BOUNDS, frame, bot.now[0]):
             return False
         bot.now[0] += step
@@ -201,8 +222,11 @@ def _watch(bot, seconds, scene=None, step=0.03):
 def test_bot_clicks_when_the_dart_will_hit_red(bot):
     assert _watch(bot, 6.0)
     assert len(bot.clicks) == 1
-    lands = P.landing_heights(PLATFORM, bot.truth.at(np.array([bot.clicks[0] + P.DEFAULT_DELAY_S])), (0.0, 0.0))[0]
+    thrown_at = bot.clicks[0] + P.DEFAULT_DELAY_S
+    lands = P.landing_heights(PLATFORM, _shown(bot.truth, np.array([thrown_at])), (0.0, 0.0))[0]
     assert P.ring_at(float(lands), 0) == 3
+    from_middle = (thrown_at - bot.truth.tick + P.TICK_S / 2) % P.TICK_S - P.TICK_S / 2
+    assert abs(from_middle) < 0.005
     row = bot.throw_db.execute("SELECT aim_mode, hit, aim_board_y FROM throws").fetchone()
     assert row[:2] == ("physics", 0)  # the platform stayed: a miss
     assert row[2] == pytest.approx(P.RED_Y, abs=20)
@@ -288,7 +312,8 @@ def test_joins_a_running_game(bot):
     bot.truth = _swing(73, 40.0 - P.swing_motion(73)[1] * T0 % 360)
     _watch(bot, 12.0)
     assert len(bot.clicks) == 1 and bot.makes == pytest.approx(73, abs=2)
-    lands = P.landing_heights(PLATFORM, bot.truth.at(np.array([bot.clicks[0] + P.DEFAULT_DELAY_S])), (0.0, 0.0))[0]
+    thrown_at = bot.clicks[0] + P.DEFAULT_DELAY_S
+    lands = P.landing_heights(PLATFORM, _shown(bot.truth, np.array([thrown_at])), (0.0, 0.0))[0]
     assert P.ring_at(float(lands), 73) == 3
 
 

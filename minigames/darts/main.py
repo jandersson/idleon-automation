@@ -65,7 +65,8 @@ POLL_INTERVAL = 0.02
 # The launcher sets the DARTS_AIM env var; this is the default without it.
 AIM = os.environ.get("DARTS_AIM", "physics")
 PHYSICS_WATCH_S = 0.45        # follow the arm this long before planning
-PHYSICS_MAX_RMS_DEG = 2.5     # a worse fit means the swing isn't what we think
+PHYSICS_MAX_RMS_DEG = 1.0     # a worse fit means the swing isn't what we think
+PHYSICS_LOOK_AHEAD_S = 3.0    # wait up to this long for a clock tick that shows red
 PHYSICS_LEAD_S = 0.06         # plan clicks no sooner than this
 PHYSICS_WAIT_CLICK_S = 0.12   # this close to the click, stop watching and wait
 PHYSICS_PATIENCE_S = 8.0      # without a throw for this long, use the other aim
@@ -784,14 +785,16 @@ class DartsRun:
         return True
 
     def _plan_click(self, swing: physics.Swing) -> physics.Plan:
-        """The best click within one swing; once there is a plan, only
+        """The best click in the next few seconds; once there is a plan, only
         adjust it to what the newer frames say."""
-        start, horizon = time.time() + PHYSICS_LEAD_S, 360 / swing.speed
+        start, horizon = time.time() + PHYSICS_LEAD_S, max(PHYSICS_LOOK_AHEAD_S, 360 / swing.speed)
         if self.plan is not None and self.plan.click_at > start:
             end = self.plan.click_at + 0.08
             start = max(start, self.plan.click_at - 0.08)
             horizon = end - start
-        delay = statistics.median([physics.DEFAULT_DELAY_S, *self.throw_delays])
+        # A mean, because a click in the planned tick measures as the delay it
+        # was planned with. Only the ones a tick off can move it.
+        delay = statistics.fmean([physics.DEFAULT_DELAY_S] * 10 + self.throw_delays)
         return physics.plan_throw(swing, self.platform, self.wind, start, horizon, delay)
 
     def _check_aim(self, aimed: Aimed, before: np.ndarray, flight_dir: Path | None) -> dict:

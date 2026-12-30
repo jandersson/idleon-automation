@@ -14,6 +14,10 @@ per second, the same clock as in hoops.
   w = 1.5 + (2.1 + max(0, (h−50)/75)) · h/(h+25). A full swing takes 3.7 s at
   the start, 2.2 s after 25 hits, 1.9 s after 50 and 1.5 s after 100. The
   score term makes the arm jump when points come in.
+- **The arm stands still for 20 ms at a time.** `T` goes up by 1.3 every 20 ms
+  (`_event_002seconds`), and nothing moves the arm in between. Every click
+  within one such clock tick throws at the same angle; a click just past it
+  throws at the next one, up to 11 degrees further at 500 hits.
 - **A click throws at once**, along the arm, at 5.2 px per tick. The tip
   starts at (platform x + 117, platform y + 72·sin(angle) − 56).
 - **Each tick:** x += vx, y += vy, vy += 0.033 + wind_y/750,
@@ -59,21 +63,34 @@ which is a miss.
   other 20 landed within 4 px of a wire.
 - Arm swing: 175 of 178 recorded swings fit. An early stretch of a swing
   predicts the later frames without bias.
-- Simulated games with the script's own spawns, wind and lives, by how far
-  off the clicks land (standard deviation):
+- Clock ticks: all 635 measured throws of the long game below sit on a whole
+  one, with a single clock start for the whole hour and no drift. Fitted to 12
+  frames from after one throw, the arm's angle at the next throw, about 2 s
+  later, comes out within 0.15 degrees (median; 0.3 for 90%).
+- The delay from click to throw is constant: 21 ms on average in each of the
+  four recorded runs. The spread around it (4 to 41 ms) was where in its tick a
+  click happened to fall.
 
-| Click spread | Median score |
-|---|---|
-| 6–10 ms | games run past 600 throws |
-| 16 ms | 1,046 |
-| 20 ms | 715 |
-| 30 ms | 334 |
-| 45 ms | 150 |
+So the planner picks a tick, not a moment: it looks 3 s ahead for one whose
+angle hits red and clicks in its middle, 10 ms from the ticks around it. In a
+model of the game (144 Hz screen, winds and positions from the recordings, 100
+throws each), against the aim that took the arm for a smooth one:
 
-A bullseye leaves about 59 ms to
-click at the start, 29 ms after 25 hits and 18 ms after 100, so the click
-timing decides how far a game goes. The bot measures the delay from click to
-throw on each flight (`throw_delay_ms`) and corrects for it.
+| Hits so far | Red, smooth | Missed, smooth | Red, ticks | Missed, ticks |
+|---|---|---|---|---|
+| 25 | 99% | 0% | 100% | 0% |
+| 100 | 89% | 0% | 100% | 0% |
+| 250 | 55% | 0% | 100% | 0% |
+| 500 | 40% | 4% | 84% | 0% |
+| 800 | 23% | 18% | 92% | 0% |
+
+Around 500 hits a swing takes almost exactly 30 ticks, so every swing shows the
+same 30 angles and a good one is rarer. The model holds up to 1,500 hits; at
+3,000 the arm is too fast for the fit.
+
+`throw_delay_ms` in darts.db is the time from the click to the middle of the
+tick the dart was thrown in. With this aim it should sit near 21; about 1 or 41
+means the click landed a tick off.
 
 ## The first live game
 
@@ -86,11 +103,11 @@ in 748 throws, 342 bullseyes, 62 minutes, winds up to 28 mph.
   removed). It now stops after five misses in a row and leaves the game open.
 - The game's own notices ("Ding, that's time!") can cover the thrower for half
   a minute. The bot waits for up to a minute instead of clicking blind.
-- The rest is click timing. The delay from click to throw spreads by 7 ms
-  (4 to 41 ms, median 21). The arm speeds up with every hit, so the same
-  spread costs more: height spread 22 px in the first 100 throws of the last
-  run, 57 px at the end, and 2 misses in 100 became 21 in 93. Of the 43 misses
-  with a measured delay, 41 had one under 12 ms or over 30 ms.
+- The rest came from taking the arm for a smooth one. The angle was off by up to
+  half a clock tick, which costs more as the arm speeds up: height spread 22 px
+  in the first 100 throws of the last run, 57 px at the end, and 2 misses in
+  100 became 21 in 93. The aim has picked whole ticks since (#128); that has
+  not played a live game yet.
 
 ## Limits
 

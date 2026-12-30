@@ -4,9 +4,11 @@ The formulas are read from the game's script, not fitted to throws;
 docs/darts_physics.md has them and how well they replay recorded throws.
 
 The arm swings on the game clock (65 degrees per second), faster and wider
-with every hit. A click throws the dart at once, along the arm's angle and at
-a fixed speed; gravity and the wind bend its path. The height at which it
-reaches the board decides the points.
+with every hit. That clock moves once every 20 ms, so the arm stands still in
+between, and every click within one such tick throws at the same angle. The
+dart leaves at once, along the arm's angle and at a fixed speed; gravity and
+the wind bend its path. The height at which it reaches the board decides the
+points.
 
 Coordinates are window px, angles are degrees with + pointing down.
 
@@ -32,6 +34,7 @@ _DIGITS = _ASSETS / "digit_templates"
 _templates = TemplateCache()
 
 CLOCK = 65.0                     # game clock, degrees per second
+TICK_S = 0.02                    # it moves this often
 TITLE_BAR = 32
 SPEED = 5.2                      # px per 10 ms tick
 GRAVITY = 0.033                  # px per tick^2
@@ -70,9 +73,8 @@ TIP_TILT = -6.4                  # the dart's tip as seen from the pivot, minus 
 # Tracked dart tips sit this far from the game's own position (measured, calm air).
 _TRACK_DX, _TRACK_DY = 3.3, 1.3
 
-DEFAULT_DELAY_S = 0.015          # click -> throw, until throws have measured it
-STEP_S = 0.004
-TIMING_SPREAD_S = 0.008          # how far off the click may land
+DEFAULT_DELAY_S = 0.021          # click -> throw, the same in every recorded game
+NEXT_TICK = 0.04                 # chance that a click lands in the tick before, or after
 HEIGHT_SPREAD_PX = 4.0           # wind reading and the rest
 
 
@@ -171,12 +173,14 @@ def read_wind(bgr: np.ndarray) -> tuple[float, float] | None:
 
 
 class Swing(NamedTuple):
-    """angle = amp * sin(speed * t + phase) - 20, t in time.time() seconds."""
+    """angle = amp * sin(speed * t + phase) - 20, t in time.time() seconds. The
+    arm is only ever at the angles of the middles of the clock's ticks."""
     amp: float
     speed: float                 # degrees per second
     phase: float                 # degrees
     rms: float
     hits: int
+    tick: float                  # the middle of one tick
 
     def at(self, t):
         return self.amp * np.sin(np.radians(self.speed * t + self.phase)) - 20
@@ -189,24 +193,45 @@ def swing_motion(hits: int) -> tuple[float, float]:
 
 
 def fit_swing(samples: list[tuple[float, float]], hits: int) -> Swing:
-    """Best phase for (time, angle) samples of an arm whose motion is known."""
-    t = np.array([s[0] for s in samples])
+    """Best phase and ticks for (time, angle) samples of an arm whose motion is known."""
+    t0 = samples[0][0]
+    t = np.array([s[0] for s in samples]) - t0
     a = np.array([s[1] for s in samples])
     amp, speed = swing_motion(hits)
-    phases = np.arange(0.0, 360.0, 0.5)
-    wave = amp * np.sin(np.radians(speed * (t - t[0])[None, :] + phases[:, None])) - 20
+    phases = np.arange(0.0, 360.0)
+    wave = amp * np.sin(np.radians(speed * t[None, :] + phases[:, None])) - 20
     # A stalled screen shows the arm where it was a moment ago: leave out the
     # worst quarter.
-    off = np.sort((wave - a) ** 2, axis=1)[:, :max(4, len(a) * 3 // 4)]
-    rms = np.sqrt(off.mean(axis=1))
-    i = int(rms.argmin())
-    return Swing(amp, speed, float((phases[i] - speed * t[0]) % 360), float(rms[i]), hits)
+    kept = max(4, len(a) * 3 // 4)
+    off = np.sort((wave - a) ** 2, axis=1)[:, :kept]
+    phase = float(phases[off.mean(axis=1).argmin()])
+
+    # When a smooth arm would be at the angle each sample shows: up to half a
+    # tick from when it was seen, and that averages out.
+    shown = np.degrees(np.arcsin(np.clip((a + 20) / amp, -1, 1)))
+    for _ in range(2):
+        turn = speed * t + phase
+        there = np.where(np.cos(np.radians(turn)) < 0, 180 - shown, shown)
+        early = ((there - turn + 180) % 360 - 180) / speed
+        near = np.abs(early) < 0.8 * TICK_S
+        weight = near * np.cos(np.radians(there)) ** 2 + 1e-9  # the turns of the swing tell nothing
+        shift = float(np.average(early * near, weights=weight))
+        phase += speed * shift
+        early -= shift
+    # Those moments are whole ticks apart.
+    moments = t + early
+    circle = np.average(np.exp(2j * np.pi * moments / TICK_S), weights=weight)
+    tick = float(np.angle(circle)) / (2 * np.pi) * TICK_S
+    seen = np.where(near, tick + TICK_S * np.rint((moments - tick) / TICK_S), t)
+    miss = np.sort((amp * np.sin(np.radians(speed * seen + phase)) - 20 - a) ** 2)[:kept]
+    return Swing(amp, speed, (phase - speed * t0) % 360, float(np.sqrt(miss.mean())), hits, t0 + tick)
 
 
-def count_hits(samples: list[tuple[float, float]], most: int = 600) -> Swing | None:
+def count_hits(samples: list[tuple[float, float]], most: int = 1500) -> Swing | None:
     """The swing of a game that was already running: its speed and width tell
     how many hits were made. None when nothing fits well."""
-    best = min((fit_swing(samples, h) for h in range(most)), key=lambda s: s.rms)
+    some = samples[::max(1, len(samples) // 100)]  # every hit count is tried, and 100 frames tell them apart
+    best = min((fit_swing(some, h) for h in range(most)), key=lambda s: s.rms)
     return best if best.rms < 1.0 else None
 
 
@@ -266,19 +291,19 @@ class Plan(NamedTuple):
 
 def plan_throw(swing: Swing, platform: tuple[int, int], wind: tuple[float, float],
                start: float, horizon: float, delay: float) -> Plan:
-    """The click in [start, start + horizon] worth most on average, given how
-    far off the click and the landing height may be."""
+    """The tick to throw in, with the click in [start, start + horizon], worth
+    most on average. The click goes to its middle, as far as possible from the
+    ticks around it."""
     angles = np.arange(-20 - swing.amp - 0.5, -20 + swing.amp + 0.5, 0.25)
     heights = landing_heights(platform, angles, wind)
-    pad = 6
-    times = start + STEP_S * np.arange(-pad, int(horizon / STEP_S) + pad)
-    y = np.interp(swing.at(times + delay), angles, heights)
+    first = math.ceil((start + delay - swing.tick) / TICK_S)
+    ticks = swing.tick + TICK_S * (first + np.arange(-1, int(horizon / TICK_S) + 2))
+    y = np.interp(swing.at(ticks), angles, heights)
     worth = _worth(swing.hits)[np.clip(np.rint(y), 0, 999).astype(int)]
-    k = np.exp(-0.5 * (STEP_S * np.arange(-pad, pad + 1) / TIMING_SPREAD_S) ** 2)
-    expected = np.convolve(worth, k / k.sum(), mode="valid")
-    i = int(np.argmax(expected - 0.05 * STEP_S * np.arange(len(expected))))
-    t = times[i + pad]
-    return Plan(float(t), float(expected[i]), float(swing.at(t + delay)), float(y[i + pad]))
+    expected = np.convolve(worth, [NEXT_TICK, 1 - 2 * NEXT_TICK, NEXT_TICK], mode="valid")
+    i = int(np.argmax(expected - 0.05 * TICK_S * np.arange(len(expected))))
+    t = float(ticks[i + 1])
+    return Plan(t - delay, float(expected[i]), float(swing.at(t)), float(y[i + 1]))
 
 
 def track_dart(before: np.ndarray, frames: list[np.ndarray], platform: tuple[int, int]) -> list[tuple[float, float]]:
@@ -331,12 +356,12 @@ def fit_throw(tips: list[tuple[float, float]], platform: tuple[int, int], wind: 
 
 
 def measure_delay(swing: Swing, click_at: float, angle: float) -> float | None:
-    """Seconds from the click to the throw that explain the thrown angle. None
-    when the arm was too slow there to tell, or nothing near fits."""
-    d = np.arange(-0.06, 0.12, 0.001)
-    a = swing.at(click_at + d)
-    i = int(np.abs(a - angle).argmin())
-    slope = abs(a[min(i + 5, len(a) - 1)] - a[max(i - 5, 0)]) / 0.01
-    if slope < 40 or abs(a[i] - angle) > 0.5:
+    """Seconds from the click to the middle of the tick the dart was thrown in.
+    None when no tick near the click has that angle, or two have."""
+    middle = swing.tick + TICK_S * round((click_at + DEFAULT_DELAY_S - swing.tick) / TICK_S)
+    ticks = middle + TICK_S * np.arange(-2, 3)
+    off = np.abs(swing.at(ticks) - angle)
+    best, second = np.argsort(off)[:2]
+    if off[best] > 0.6 or off[second] < off[best] + 0.5:
         return None
-    return float(d[i])
+    return float(ticks[best] - click_at)

@@ -274,8 +274,9 @@ investigations:
   click from them. It is the default aim since its first live game (score
   3,137 against 171 before). Don't fit models to things the script already
   states. A hit is a moved platform or a changed score; the platform never
-  moves on a miss. What limits the score now is the 7 ms spread of the delay
-  from click to throw, not the aim.
+  moves on a miss. The arm stands still for 20 ms at a time, so the aim picks
+  one of those clock ticks and clicks in its middle (#128). Don't model the
+  arm as smooth: that is what the 7 ms spread of the click delay came from.
   The findings below describe the older `model` aim (`DARTS_AIM=model`), which
   only takes a throw when the wind or the arm can't be read.
 - **The stripe outcome IS steerable — vertically, via dy-at-fire**
