@@ -68,6 +68,7 @@ PHYSICS_MAX_RMS_DEG = 2.5     # a worse fit means the swing isn't what we think
 PHYSICS_LEAD_S = 0.06         # plan clicks no sooner than this
 PHYSICS_WAIT_CLICK_S = 0.12   # this close to the click, stop watching and wait
 PHYSICS_PATIENCE_S = 8.0      # without a throw for this long, use the other aim
+PHYSICS_COUNT_HITS_S = 5.0    # watch a game that was already running this long to count its hits
 
 # Template-match confidence threshold for the release pose. The hand sweeps
 # through other angles where the template matches weakly; threshold gates
@@ -553,6 +554,7 @@ class DartsRun:
     plan: physics.Plan | None = None
     aiming_since: float = field(default_factory=time.time)
     throw_delays: list = field(default_factory=list)  # click -> throw, measured, s
+    told_wind: bool = False  # said that the wind can't be read, for this throw
 
     def announce_wind_change(self, frame: np.ndarray) -> None:
         # Wind-change watch. The game flips the wind panel (plus a "The
@@ -660,6 +662,9 @@ class DartsRun:
             and self.overlay_probe_clicks < MAX_OVERLAY_PROBE_CLICKS
             and click_due
             and poll.arm_pixel_count < OVERLAY_PROBE_MAX_ARM_MOTION
+            # With the thrower in view nothing covers the scene, and the
+            # click would throw a dart.
+            and physics.find_platform(to_bgr(poll.frame))[0] is None
         ):
             # Unknown overlay: not the celebration, clearly not the
             # game-over screen, and the pose is long gone. Save
@@ -686,8 +691,11 @@ class DartsRun:
         bgr = to_bgr(frame)
         if not self.arm_samples:
             self.platform, _ = physics.find_platform(bgr)
-            self.wind = physics.read_wind(bgr, parse_wind(crop_wind(frame))[0])
+            self.wind = physics.read_wind(bgr)
             self.plan = None
+            if self.platform is not None and self.wind is None and not self.told_wind:
+                self.told_wind = True
+                print("  [physics] can't read the wind — the older aim takes this throw")
         angle = None
         if self.platform is not None and self.wind is not None:
             angle = physics.read_arm(bgr, self.platform)
@@ -700,6 +708,13 @@ class DartsRun:
             return True
         swing = physics.fit_swing(self.arm_samples, self.makes)
         if swing.rms > PHYSICS_MAX_RMS_DEG:
+            if self.throws_taken == 0 and seen_at - self.arm_samples[0][0] > PHYSICS_COUNT_HITS_S:
+                running = physics.count_hits(self.arm_samples)
+                if running is not None:
+                    print(f"  [physics] this game was already running: about {running.hits} hits made")
+                    self.makes = self.attempts = running.hits
+                self.arm_samples.clear()
+                self.aiming_since = time.time()
             return True
         plan = self.plan = self._plan_click(swing)
         if plan.click_at - time.time() > PHYSICS_WAIT_CLICK_S:
@@ -958,6 +973,7 @@ class DartsRun:
         self.match_streak_len = 0
         self.prev_match_y = None
         self.arm_samples.clear()
+        self.told_wind = False
         self.aiming_since = time.time()
 
     def _attribute_wind(self, wind_crop: np.ndarray | None) -> dict:

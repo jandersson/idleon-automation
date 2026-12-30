@@ -107,23 +107,44 @@ def test_reads_platform_and_arm(angle):
     assert P.find_platform(np.zeros_like(img))[0] is None
 
 
-@pytest.mark.parametrize("angle", [-55, 0, 40])
-def test_wind_blows_the_way_the_arrow_points(angle):
+def _panel(speed, angle, hearts=False):
+    """A window with the wind panel drawn from the game's own pieces."""
     img = np.zeros((572, 960, 3), np.uint8)
-    a = np.radians(angle)
-    along, across = np.array([np.cos(a), np.sin(a)]), np.array([-np.sin(a), np.cos(a)])
-    c = np.array([580, 61])
-    light, dark = (255, 230, 90), (255, 140, 0)  # BGR: the head is paler than the tail
-    head = [c + 18 * along, c + 14 * across, c - 14 * across]
-    tail = [c + 6 * across, c - 6 * across, c - 18 * along - 6 * across, c - 18 * along + 6 * across]
-    cv2.fillPoly(img, [np.rint(tail).astype(np.int32)], dark)
-    cv2.fillPoly(img, [np.rint(head).astype(np.int32)], light)
-    wx, wy = P.read_wind(img, 7)
-    assert np.hypot(wx, wy) == pytest.approx(6.5)
-    assert np.degrees(np.arctan2(wy, wx)) == pytest.approx(angle, abs=8)
-    assert P.read_wind(img, 0) == (0.0, 0.0)
-    assert P.read_wind(img, None) is None
-    assert P.read_wind(np.zeros_like(img), 7) is None
+    arrow = cv2.imread(str(P._ARROW))
+    y0, y1, x0, x1 = P._ARROW_BOX
+    turn = cv2.getRotationMatrix2D((26, 26), P._ARROW_POINTS - angle, 1)
+    img[y0:y1, x0:x1] = cv2.warpAffine(arrow, turn, arrow.shape[1::-1])
+    x = 497
+    for d in str(speed):
+        digit = cv2.imread(str(P._DIGITS / f"{d}.png"))
+        img[P._DIGITS_TOP:P._DIGITS_TOP + digit.shape[0], x:x + digit.shape[1]] = digit
+        x += digit.shape[1] + 1
+    if hearts:
+        img[P._HEARTS_TOP:P._HEARTS_TOP + 13, 485:] = (0, 0, 230)
+    return img
+
+
+@pytest.mark.parametrize("hearts", [False, True])
+@pytest.mark.parametrize("speed, angle", [(3, -60), (6, 0), (9, 35), (10, 80), (14, 28), (25, -20)])
+def test_wind_blows_the_way_the_arrow_points(speed, angle, hearts):
+    wx, wy = P.read_wind(_panel(speed, angle, hearts))
+    assert np.hypot(wx, wy) == pytest.approx(speed - 0.5)
+    assert np.degrees(np.arctan2(wy, wx)) == pytest.approx(angle, abs=2)
+
+
+def test_no_arrow_is_calm_and_an_unreadable_panel_is_none():
+    assert P.read_wind(np.zeros((572, 960, 3), np.uint8)) == (0.0, 0.0)
+    img = _panel(8, 20)
+    img[P._DIGITS_TOP:P._DIGITS_TOP + 9, 485:555] = 0
+    assert P.read_wind(img) is None
+
+
+def test_counts_the_hits_of_a_running_game():
+    truth = _swing(73, 10.0)
+    rng = np.random.default_rng(2)
+    samples = [(T0 + x, truth.at(x) + rng.normal(0, 0.4)) for x in np.arange(0, 5, 0.03)]
+    assert P.count_hits(samples).hits == pytest.approx(73, abs=2)
+    assert P.count_hits([(T0 + x, 30 * (k % 2)) for k, x in enumerate(np.arange(0, 5, 0.03))], 80) is None
 
 
 # --- in the bot ------------------------------------------------------------
@@ -145,7 +166,7 @@ def bot(monkeypatch, tmp_path):
     b = darts.DartsRun("s", db, None, None, [], aiming_since=T0, last_pose_time=T0, drought_start=T0)
     for name, value in {
         "AIM": "physics", "time": Clock, "MONITOR_MODE": False, "MONITOR_FLIGHT": False,
-        "parse_wind": lambda crop: (0, None, 0.0, 0.0), "crop_wind": lambda frame: None,
+        "crop_wind": lambda frame: None,
         "capture_region_gray": lambda *a: None, "get_region": lambda *a: None,
         "click": lambda x, y: b.clicks.append(now[0]),
         "grab_region": lambda *a: b.after,
@@ -196,11 +217,29 @@ def test_other_aim_takes_over(bot, monkeypatch, why):
     elif why == "no arm":
         frame = np.zeros_like(frame)
     elif why == "wind unread":
-        monkeypatch.setattr(darts, "parse_wind", lambda crop: (None, None, None, None))
+        monkeypatch.setattr(P, "read_wind", lambda bgr: None)
     else:
         at = T0 + darts.PHYSICS_PATIENCE_S + 1
     assert not bot.aim_by_physics(bounds, frame, at)
     assert bot.clicks == []
+
+
+def test_joins_a_running_game(bot):
+    bot.truth = _swing(73, 40.0 - P.swing_motion(73)[1] * T0 % 360)
+    _watch(bot, 12.0)
+    assert len(bot.clicks) == 1 and bot.makes == pytest.approx(73, abs=2)
+    lands = P.landing_heights(PLATFORM, bot.truth.at(np.array([bot.clicks[0] + P.DEFAULT_DELAY_S])), (0.0, 0.0))[0]
+    assert P.ring_at(float(lands), 73) == 3
+
+
+@pytest.mark.parametrize("scene, clicks", [("thrower", 0), ("popup", 1)])
+def test_blind_clicks_only_when_the_thrower_is_covered(bot, monkeypatch, scene, clicks):
+    monkeypatch.setattr(darts, "find_celebration", lambda frame: (False, 0.0))
+    monkeypatch.setattr(darts, "_save_diagnostic", lambda *a: None)
+    frame = _scene(0) if scene == "thrower" else np.zeros((572, 960, 3), np.uint8)
+    poll = darts.Poll(BOUNDS, frame, 0.0, None, 0.0, T0, None, 0, None)
+    bot._dismiss_overlay(poll, darts.UNKNOWN_OVERLAY_PROBE_AFTER_S + 1)
+    assert len(bot.clicks) == clicks
 
 
 def test_a_swing_that_does_not_fit_is_not_thrown(bot):

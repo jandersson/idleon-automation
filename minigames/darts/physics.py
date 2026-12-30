@@ -13,6 +13,7 @@ Coordinates are window px, angles are degrees with + pointing down.
 shortcut: pixel constants are for the 960x572 game window, scale them when
 the game is played at another size (`fits_window` gates this).
 """
+import functools
 import math
 from pathlib import Path
 from typing import NamedTuple
@@ -21,9 +22,13 @@ import cv2
 import numpy as np
 from scipy.optimize import least_squares
 
+from common.score_template_ocr import load_templates
 from common.templates import TemplateCache
 
-_PLATFORM = Path(__file__).parent / "assets" / "platform.png"
+_ASSETS = Path(__file__).parent / "assets"
+_PLATFORM = _ASSETS / "platform.png"
+_ARROW = _ASSETS / "wind_arrow.png"
+_DIGITS = _ASSETS / "digit_templates"
 _templates = TemplateCache()
 
 CLOCK = 65.0                     # game clock, degrees per second
@@ -50,6 +55,13 @@ _MISS_WORTH = -8.0
 _TEMPLATE_DX, _TEMPLATE_DY = 6, 11
 _SEARCH = (250, 760)             # rows from, columns to
 PLATFORM_MIN_CONF = 0.9
+
+# Wind panel. With about 30 lives the row of hearts grows over it, from this row down.
+_HEARTS_TOP = 68
+_DIGITS_TOP = 61
+_ARROW_BOX = (31, 84, 555, 608)  # rows, columns
+_ARROW_POINTS = -7.7             # where the arrow in wind_arrow.png points
+_ARROW_MIN_MATCH = 0.8
 
 # Arm pivot from the platform's corner, and the ring only the dart reaches.
 _PIVOT_X, _PIVOT_Y = 65, -42
@@ -92,24 +104,69 @@ def read_arm(bgr: np.ndarray, platform: tuple[int, int]) -> float | None:
     return math.degrees(math.atan2((ys[tip] - cy).mean(), (xs[tip] - cx).mean())) - TIP_TILT
 
 
-def read_wind(bgr: np.ndarray, speed: int | None) -> tuple[float, float] | None:
-    """The wind in mph to the right and down, given the panel's speed; None
-    when the panel can't be read. It blows the way the arrow points: from its
-    dark tail to its light head."""
-    if speed is None:
+def _arrow_shades(crop: np.ndarray) -> np.ndarray:
+    """0 for the background, 1 for the arrow's dark tail up to 2 for its pale head."""
+    hsv = cv2.cvtColor(crop, cv2.COLOR_BGR2HSV)
+    arrow = cv2.inRange(hsv, (80, 0, 110), (115, 255, 255)) | cv2.inRange(hsv, (125, 0, 130), (170, 255, 255))
+    pale = np.clip((200 - hsv[..., 1].astype(np.float32)) / 100, 0, 1)
+    return np.where(arrow > 0, 1 + pale, 0).astype(np.float32)
+
+
+def _unit(rows: np.ndarray) -> np.ndarray:
+    rows = rows - rows.mean(axis=1, keepdims=True)
+    return rows / (np.linalg.norm(rows, axis=1, keepdims=True) + 1e-9)
+
+
+@functools.cache
+def _turned_arrows() -> np.ndarray:
+    """The part above the hearts of an arrow pointing each way, one row per degree."""
+    ref = _arrow_shades(_templates.required(_ARROW))
+    r = ref.shape[0] // 2
+    turned = [cv2.warpAffine(ref, cv2.getRotationMatrix2D((r, r), _ARROW_POINTS - a, 1), ref.shape[::-1])
+              for a in range(360)]
+    return _unit(np.array([t[:_HEARTS_TOP - _ARROW_BOX[0]].ravel() for t in turned]))
+
+
+@functools.cache
+def _digit_tops() -> dict[bytes, int]:
+    """Digits by the part of them above the hearts."""
+    return {_trimmed(t[:_HEARTS_TOP - _DIGITS_TOP] > 0): d for d, t in load_templates(_DIGITS).items()}
+
+
+def _trimmed(bits: np.ndarray) -> bytes:
+    cols = np.flatnonzero(bits.any(axis=0))
+    bits = bits[:, cols[0]:cols[-1] + 1]
+    return bytes([bits.shape[1]]) + np.packbits(bits).tobytes()
+
+
+def _read_speed(bgr: np.ndarray) -> int | None:
+    """The panel's mph. Bonus lives grow the row of hearts over the lower part
+    of the digits, so only the part above it counts."""
+    bits = cv2.cvtColor(bgr[_DIGITS_TOP:_HEARTS_TOP, 485:555], cv2.COLOR_BGR2GRAY) > 100
+    filled = np.flatnonzero(np.diff(np.concatenate([[False], bits.any(axis=0), [False]]).astype(np.int8)))
+    digits = ""
+    for x0, x1 in zip(filled[::2], filled[1::2]):
+        digit = _digit_tops().get(_trimmed(bits[:, x0:x1]))
+        if digit is None:
+            break  # the "mph"
+        digits += str(digit)
+    return int(digits) if digits else None
+
+
+def read_wind(bgr: np.ndarray) -> tuple[float, float] | None:
+    """The wind in mph to the right and down; None when the panel can't be
+    read. It blows the way the arrow points."""
+    y0, y1, x0, x1 = _ARROW_BOX
+    seen = _arrow_shades(bgr[y0:_HEARTS_TOP, x0:x1])
+    if (seen > 0).sum() < 50:
+        return 0.0, 0.0  # "Wind: None"
+    speed = _read_speed(bgr)
+    match = _turned_arrows() @ _unit(seen.reshape(1, -1))[0]
+    angle = int(match.argmax())
+    if speed is None or match[angle] < _ARROW_MIN_MATCH:
         return None
-    if speed == 0:
-        return 0.0, 0.0
-    hsv = cv2.cvtColor(bgr[38:84, 555:606], cv2.COLOR_BGR2HSV)
-    arrow = cv2.inRange(hsv, (80, 40, 110), (115, 255, 255)) | cv2.inRange(hsv, (125, 25, 130), (170, 255, 255))
-    ys, xs = np.nonzero(arrow)
-    if len(xs) < 200:
-        return None
-    sat = hsv[ys, xs, 1]
-    tail = sat > np.median(sat)
-    dx, dy = xs[~tail].mean() - xs[tail].mean(), ys[~tail].mean() - ys[tail].mean()
-    mph = (speed - 0.5) / math.hypot(dx, dy)  # the panel rounds up
-    return mph * dx, mph * dy
+    mph = speed - 0.5  # the panel rounds up
+    return mph * math.cos(math.radians(angle)), mph * math.sin(math.radians(angle))
 
 
 class Swing(NamedTuple):
@@ -143,6 +200,13 @@ def fit_swing(samples: list[tuple[float, float]], hits: int) -> Swing:
     rms = np.sqrt(off.mean(axis=1))
     i = int(rms.argmin())
     return Swing(amp, speed, float((phases[i] - speed * t[0]) % 360), float(rms[i]), hits)
+
+
+def count_hits(samples: list[tuple[float, float]], most: int = 600) -> Swing | None:
+    """The swing of a game that was already running: its speed and width tell
+    how many hits were made. None when nothing fits well."""
+    best = min((fit_swing(samples, h) for h in range(most)), key=lambda s: s.rms)
+    return best if best.rms < 1.0 else None
 
 
 def fly(platform: tuple[int, int], angle, wind: tuple[float, float], ticks: int = 700):
