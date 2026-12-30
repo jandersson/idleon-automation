@@ -110,24 +110,24 @@ the old code (except the hoops tolerance, which changes nothing).
 
 **Found while fixing, still open** (each one gets an issue)
 
-- [ ] Mining: one death is often logged as several. In `_settle_outcomes`
+- [ ] #124 Mining: one death is often logged as several. In `_settle_outcomes`
       every click past the settle delay becomes 'died' once the cart is gone,
       not only the last one: 9 of the 15 bot runs with a death have two or
       three such rows (26 in all). `survival_rate_by_distance` reads too low.
-- [ ] Hoops: `hoops-observe` stores `made=0` when it can't read a score or no
+- [ ] #125 Hoops: `hoops-observe` stores `made=0` when it can't read a score or no
       region is picked. It should be NULL. It reads with `read_score` only,
       while the bot tries the digit templates first.
-- [ ] Darts: `MIN_RELEASE_THRESHOLD` (0.55) is below what scenery scores
+- [ ] #126 Darts: `MIN_RELEASE_THRESHOLD` (0.55) is below what scenery scores
       (0.563-0.586), so an adapted threshold can throw on it. Two logged throws
       did. A floor of 0.59 stops that, but spawns that peak at 0.58-0.62 would
       no longer adapt.
-- [ ] Darts: at a window width of 959 px the wind speed can't be read (240 of
+- [ ] #127 Darts: at a window width of 959 px the wind speed can't be read (240 of
       373 throws in those sessions): the text is drawn stretched, so the exact
       digit match fails.
-- [ ] Darts: the delay from click to throw spreads by 7 ms (4 to 41 ms), and
+- [ ] #128 Darts: the delay from click to throw spreads by 7 ms (4 to 41 ms), and
       that causes nearly all misses late in a game (41 of the 43 measured).
       The spread has the size of two game frames, so clicking at a fixed point
       within a frame may narrow it. See `docs/darts_physics.md`.
-- [ ] All bots: `make_shot_dir` names folders by shot number and time of day,
+- [ ] #129 All bots: `make_shot_dir` names folders by shot number and time of day,
       so a folder can repeat on another day and mix two shots' frames (hoops
       `shot_008_201559`, 2026-06-10 and 2026-06-15). Put the date in the name.
