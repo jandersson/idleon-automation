@@ -126,6 +126,8 @@ uv run darts-auto-crop-release # default frame 8 (slightly elevated arm)
 
 **Then run:** `uv run darts`
 
+`DARTS_AIM=physics` (Aim in the launcher) uses the game's own formulas instead of the release template: it follows the arm, works out where each moment's throw would land, and clicks at the best one. See [`docs/darts_physics.md`](docs/darts_physics.md).
+
 Each throw saves a folder under `minigames/darts/assets/monitor/` with pre/post screenshots, the wind-region snapshot, and metadata.
 
 **Helper scripts:** `darts-capture`, `darts-pick-release` (manual click-corners crop), `darts-auto-crop-release` (motion-detection crop), `darts-watch-wind` (standalone wind-sample collector).

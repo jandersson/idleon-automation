@@ -121,6 +121,9 @@ the old code (except the hoops tolerance, which changes nothing).
       (0.563-0.586), so an adapted threshold can throw on it. Two logged throws
       did. A floor of 0.59 stops that, but spawns that peak at 0.58-0.62 would
       no longer adapt.
+- [ ] Darts: at a window width of 959 px the wind speed can't be read (240 of
+      373 throws in those sessions): the text is drawn stretched, so the exact
+      digit match fails.
 - [ ] All bots: `make_shot_dir` names folders by shot number and time of day,
       so a folder can repeat on another day and mix two shots' frames (hoops
       `shot_008_201559`, 2026-06-10 and 2026-06-15). Put the date in the name.

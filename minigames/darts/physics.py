@@ -1,0 +1,277 @@
+"""The darts minigame's own rules, and a planner that picks the click time.
+
+The formulas are read from the game's script, not fitted to throws;
+docs/darts_physics.md has them and how well they replay recorded throws.
+
+The arm swings on the game clock (65 degrees per second), faster and wider
+with every hit. A click throws the dart at once, along the arm's angle and at
+a fixed speed; gravity and the wind bend its path. The height at which it
+reaches the board decides the points.
+
+Coordinates are window px, angles are degrees with + pointing down.
+
+shortcut: pixel constants are for the 960x572 game window, scale them when
+the game is played at another size (`fits_window` gates this).
+"""
+import math
+from pathlib import Path
+from typing import NamedTuple
+
+import cv2
+import numpy as np
+from scipy.optimize import least_squares
+
+from common.templates import TemplateCache
+
+_PLATFORM = Path(__file__).parent / "assets" / "platform.png"
+_templates = TemplateCache()
+
+CLOCK = 65.0                     # game clock, degrees per second
+TITLE_BAR = 32
+SPEED = 5.2                      # px per 10 ms tick
+GRAVITY = 0.033                  # px per tick^2
+WIND_X, WIND_Y = 1 / 600, 1 / 750  # px per tick^2 for each mph
+BOARD_X = 916
+BOARD_TOP, BOARD_BOTTOM = 89 + TITLE_BAR, 495 + TITLE_BAR
+# Wires between the stripes, top to bottom: gray, tan, green, red, green, tan, gray.
+WIRES = np.array([161, 220, 272, 312, 364, 423]) + TITLE_BAR
+RING = np.array([0, 1, 2, 3, 2, 1, 0])  # per stripe, 3 = red
+RED_Y = (WIRES[2] + WIRES[3]) / 2
+# Hits after which gray, then tan, count as a miss.
+GRAY_BUSTS_AT, TAN_BUSTS_AT = 10, 26
+
+# What a throw is worth to the planner. Red pays 5 and every third one in a
+# row adds 5 points and a life. A miss costs a life.
+_RING_WORTH = np.array([1.0, 2.0, 3.0, 8.0])
+_MISS_WORTH = -8.0
+
+# The platform template is the plank's lower half, which the feet never cover;
+# its corner sits this far from the platform's.
+_TEMPLATE_DX, _TEMPLATE_DY = 6, 11
+_SEARCH = (250, 760)             # rows from, columns to
+PLATFORM_MIN_CONF = 0.9
+
+# Arm pivot from the platform's corner, and the ring only the dart reaches.
+_PIVOT_X, _PIVOT_Y = 65, -42
+_RING_IN, _RING_OUT = 50, 72
+TIP_TILT = -6.4                  # the dart's tip as seen from the pivot, minus the arm's angle
+# Tracked dart tips sit this far from the game's own position (measured, calm air).
+_TRACK_DX, _TRACK_DY = 3.3, 1.3
+
+DEFAULT_DELAY_S = 0.015          # click -> throw, until throws have measured it
+STEP_S = 0.004
+TIMING_SPREAD_S = 0.008          # how far off the click may land
+HEIGHT_SPREAD_PX = 4.0           # wind reading and the rest
+
+
+def fits_window(width: int, height: int) -> bool:
+    return abs(width - 960) <= 2 and abs(height - 572) <= 2
+
+
+def find_platform(bgr: np.ndarray) -> tuple[tuple[int, int] | None, float]:
+    """Top-left corner of the thrower's platform."""
+    top, right = _SEARCH
+    result = cv2.matchTemplate(bgr[top:, :right], _templates.required(_PLATFORM), cv2.TM_CCOEFF_NORMED)
+    _, conf, _, (x, y) = cv2.minMaxLoc(result)
+    if conf < PLATFORM_MIN_CONF:
+        return None, conf
+    return (x - _TEMPLATE_DX, y + top - _TEMPLATE_DY), conf
+
+
+def read_arm(bgr: np.ndarray, platform: tuple[int, int]) -> float | None:
+    """The arm's angle from the held dart's pale tip; None when no dart is held."""
+    cx, cy = platform[0] + _PIVOT_X, platform[1] + _PIVOT_Y
+    x0, y0 = cx - 5, cy - 75
+    box = bgr[y0:cy + 60, x0:cx + 75].astype(np.int16)
+    ys, xs = np.mgrid[y0:y0 + box.shape[0], x0:x0 + box.shape[1]]
+    r = np.hypot(xs - cx, ys - cy)
+    pale = (box.max(axis=2) - box.min(axis=2) < 35) & (box.min(axis=2) > 120)
+    tip = pale & (r > _RING_IN) & (r < _RING_OUT)
+    if tip.sum() < 15:
+        return None
+    return math.degrees(math.atan2((ys[tip] - cy).mean(), (xs[tip] - cx).mean())) - TIP_TILT
+
+
+def read_wind(bgr: np.ndarray, speed: int | None) -> tuple[float, float] | None:
+    """The wind in mph to the right and down, given the panel's speed; None
+    when the panel can't be read. It blows the way the arrow points: from its
+    dark tail to its light head."""
+    if speed is None:
+        return None
+    if speed == 0:
+        return 0.0, 0.0
+    hsv = cv2.cvtColor(bgr[38:84, 555:606], cv2.COLOR_BGR2HSV)
+    arrow = cv2.inRange(hsv, (80, 40, 110), (115, 255, 255)) | cv2.inRange(hsv, (125, 25, 130), (170, 255, 255))
+    ys, xs = np.nonzero(arrow)
+    if len(xs) < 200:
+        return None
+    sat = hsv[ys, xs, 1]
+    tail = sat > np.median(sat)
+    dx, dy = xs[~tail].mean() - xs[tail].mean(), ys[~tail].mean() - ys[tail].mean()
+    mph = (speed - 0.5) / math.hypot(dx, dy)  # the panel rounds up
+    return mph * dx, mph * dy
+
+
+class Swing(NamedTuple):
+    """angle = amp * sin(speed * t + phase) - 20, t in time.time() seconds."""
+    amp: float
+    speed: float                 # degrees per second
+    phase: float                 # degrees
+    rms: float
+    hits: int
+
+    def at(self, t):
+        return self.amp * np.sin(np.radians(self.speed * t + self.phase)) - 20
+
+
+def swing_motion(hits: int) -> tuple[float, float]:
+    """(amplitude, degrees per second of its sine) after `hits` hits."""
+    speed = 1.5 + (2.1 + max(0.0, (hits - 50) / 75)) * hits / (hits + 25)
+    return 38 + 15 * hits / (hits + 30), speed * CLOCK
+
+
+def fit_swing(samples: list[tuple[float, float]], hits: int) -> Swing:
+    """Best phase for (time, angle) samples of an arm whose motion is known."""
+    t = np.array([s[0] for s in samples])
+    a = np.array([s[1] for s in samples])
+    amp, speed = swing_motion(hits)
+    phases = np.arange(0.0, 360.0, 0.5)
+    wave = amp * np.sin(np.radians(speed * (t - t[0])[None, :] + phases[:, None])) - 20
+    # A stalled screen shows the arm where it was a moment ago: leave out the
+    # worst quarter.
+    off = np.sort((wave - a) ** 2, axis=1)[:, :max(4, len(a) * 3 // 4)]
+    rms = np.sqrt(off.mean(axis=1))
+    i = int(rms.argmin())
+    return Swing(amp, speed, float((phases[i] - speed * t[0]) % 360), float(rms[i]), hits)
+
+
+def fly(platform: tuple[int, int], angle, wind: tuple[float, float], ticks: int = 700):
+    """Paths of darts thrown at `angle` (scalar or array): (x, y), one row per tick."""
+    a = np.radians(np.atleast_1d(np.asarray(angle, float)))
+    x = np.full(len(a), platform[0] + 117.0)
+    y = platform[1] + 72 * np.sin(a) - 56
+    vx, vy = SPEED * np.cos(a), SPEED * np.sin(a)
+    xs, ys = [x], [y]
+    for _ in range(ticks):
+        x, y = x + vx, y + vy
+        vy = vy + GRAVITY + wind[1] * WIND_Y
+        vx = np.maximum(1.0, vx + wind[0] * WIND_X)
+        xs.append(x)
+        ys.append(y)
+        if (x >= BOARD_X).all():
+            break
+    return np.array(xs), np.array(ys)
+
+
+def landing_heights(platform: tuple[int, int], angles: np.ndarray, wind: tuple[float, float]) -> np.ndarray:
+    """Height at which each dart reaches the board; far below it if it never does."""
+    xs, ys = fly(platform, angles, wind)
+    there = xs >= BOARD_X
+    first = there.argmax(axis=0)
+    y = ys[first, np.arange(len(angles))]
+    return np.where(there.any(axis=0), y, 9999.0)
+
+
+def ring_at(y: float, hits: int) -> int | None:
+    """0 gray, 1 tan, 2 green, 3 red; None for a miss (off the board or bust)."""
+    if not BOARD_TOP <= y <= BOARD_BOTTOM:
+        return None
+    ring = int(RING[np.searchsorted(WIRES, y, side="right")])
+    return ring if ring >= (hits >= GRAY_BUSTS_AT) + (hits >= TAN_BUSTS_AT) else None
+
+
+def _worth(hits: int) -> np.ndarray:
+    """What landing at each window row is worth, blurred by the height spread."""
+    rows = np.arange(0, 1000)
+    rings = [ring_at(float(y), hits) for y in rows]
+    worth = np.array([_MISS_WORTH if r is None else _RING_WORTH[r] for r in rings])
+    for wire in WIRES:  # a dart that meets a wire bounces off one time in ten
+        near = np.abs(rows - wire) < 2
+        worth[near] = 0.9 * worth[near] + 0.1 * _MISS_WORTH
+    k = np.exp(-0.5 * (np.arange(-12, 13) / HEIGHT_SPREAD_PX) ** 2)
+    return np.convolve(np.pad(worth, 12, mode="edge"), k / k.sum(), mode="valid")
+
+
+class Plan(NamedTuple):
+    click_at: float
+    worth: float
+    angle: float
+    height: float                # where the dart should reach the board
+
+
+def plan_throw(swing: Swing, platform: tuple[int, int], wind: tuple[float, float],
+               start: float, horizon: float, delay: float) -> Plan:
+    """The click in [start, start + horizon] worth most on average, given how
+    far off the click and the landing height may be."""
+    angles = np.arange(-20 - swing.amp - 0.5, -20 + swing.amp + 0.5, 0.25)
+    heights = landing_heights(platform, angles, wind)
+    pad = 6
+    times = start + STEP_S * np.arange(-pad, int(horizon / STEP_S) + pad)
+    y = np.interp(swing.at(times + delay), angles, heights)
+    worth = _worth(swing.hits)[np.clip(np.rint(y), 0, 999).astype(int)]
+    k = np.exp(-0.5 * (STEP_S * np.arange(-pad, pad + 1) / TIMING_SPREAD_S) ** 2)
+    expected = np.convolve(worth, k / k.sum(), mode="valid")
+    i = int(np.argmax(expected - 0.05 * STEP_S * np.arange(len(expected))))
+    t = times[i + pad]
+    return Plan(float(t), float(expected[i]), float(swing.at(t + delay)), float(y[i + pad]))
+
+
+def track_dart(before: np.ndarray, frames: list[np.ndarray], platform: tuple[int, int]) -> list[tuple[float, float]]:
+    """The flying dart's tip in each frame that shows it, in game position."""
+    x0, x1, y0 = platform[0] + 105, 919, 92
+    still = before[y0:, x0:x1]
+    tips, last = [], 0
+    for frame in frames:
+        moved = (cv2.absdiff(frame[y0:, x0:x1], still).max(axis=2) > 28).astype(np.uint8)
+        n, labels, stats, _ = cv2.connectedComponentsWithStats(cv2.dilate(moved, np.ones((5, 5), np.uint8)))
+        best = max(range(1, n), key=lambda i: stats[i, cv2.CC_STAT_AREA], default=None)
+        if best is None or stats[best, cv2.CC_STAT_AREA] < 250 or stats[best, cv2.CC_STAT_WIDTH] < 45:
+            continue
+        ys, xs = np.nonzero((labels == best) & (moved > 0))
+        tip = xs.max()
+        if xs.min() <= 1 or tip + x0 >= 850 or tip + x0 <= last + 5:
+            continue  # still leaving the hand, near the board's darts, or a repeated frame
+        last = tip + x0
+        tips.append((float(last - _TRACK_DX), float(ys[xs >= tip - 2].mean() + y0 - _TRACK_DY)))
+    return tips
+
+
+class Thrown(NamedTuple):
+    angle: float
+    height: float                # where it reached the board, 9999 if it didn't
+    wind: tuple[float, float]
+    rms: float
+
+
+def fit_throw(tips: list[tuple[float, float]], platform: tuple[int, int], wind: tuple[float, float]) -> Thrown | None:
+    """The angle a dart left at, from its path. The wind may move a little from
+    the panel's reading, which is rounded. None when the path doesn't fit."""
+    if len(tips) < 6:
+        return None
+    tx, ty = np.array(tips).T
+
+    def error(q):
+        xs, ys = fly(platform, q[0], (q[1], q[2]))
+        off = np.interp(tx, xs[:, 0], ys[:, 0]) - ty
+        return np.append(off, [(q[1] - wind[0]) / 3, (q[2] - wind[1]) / 3])
+
+    grid = np.arange(-75.0, 35.0, 3.0)
+    first = min(grid, key=lambda a: float((error((a, *wind)) ** 2).sum()))
+    fit = least_squares(error, [first, *wind], diff_step=1e-3)
+    rms = float(np.sqrt(np.mean(fit.fun[:-2] ** 2)))
+    if rms > 2.0:
+        return None
+    angle, wx, wy = (float(v) for v in fit.x)
+    return Thrown(angle, float(landing_heights(platform, np.array([angle]), (wx, wy))[0]), (wx, wy), rms)
+
+
+def measure_delay(swing: Swing, click_at: float, angle: float) -> float | None:
+    """Seconds from the click to the throw that explain the thrown angle. None
+    when the arm was too slow there to tell, or nothing near fits."""
+    d = np.arange(-0.06, 0.12, 0.001)
+    a = swing.at(click_at + d)
+    i = int(np.abs(a - angle).argmin())
+    slope = abs(a[min(i + 5, len(a) - 1)] - a[max(i - 5, 0)]) / 0.01
+    if slope < 40 or abs(a[i] - angle) > 0.5:
+        return None
+    return float(d[i])

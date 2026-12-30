@@ -110,6 +110,14 @@ MINIGAMES = [
             ("Watch wind", "darts-watch-wind"),
             ("Pick score", "darts-pick-score-region"),
         ],
+        "bot_options": [
+            {
+                "label": "Aim",
+                "env": "DARTS_AIM",
+                "values": ["physics", "model"],
+                "default": "model",
+            },
+        ],
     },
     {
         "name": "catching",

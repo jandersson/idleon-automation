@@ -3,6 +3,10 @@
 What the bot assumes about the game and how each piece of the throw
 pipeline fits together. Living document — update as we learn more.
 
+**The rules are known exactly since 2026-12-30:** see
+[`docs/darts_physics.md`](../../docs/darts_physics.md). Where this page
+guesses at the arm, the wind, the board or the lives, that one is right.
+
 ## Cost and cadence (player budget)
 
 Researched 2026-05-05; hypothesis "same as hoops" was **wrong**. Darts

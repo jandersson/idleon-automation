@@ -142,6 +142,14 @@ _LATE_COLUMNS: list[tuple[str, str]] = [
     # for the life mechanic, currently effectively dormant (~1 chain in 993
     # throws, 2026-06-17 analysis; see docs/darts_lives_analysis.md).
     ("red_streak", "INTEGER"),
+    # Physics aim (physics.py), window px and degrees with + pointing down:
+    # the planned launch angle and height at the board, what the flight
+    # showed, and the measured time from the click to the throw.
+    ("aim_angle_deg", "REAL"),
+    ("aim_board_y", "REAL"),
+    ("throw_angle_deg", "REAL"),
+    ("board_y", "REAL"),
+    ("throw_delay_ms", "INTEGER"),
 ]
 
 

@@ -1,4 +1,6 @@
+import os
 import sqlite3
+import statistics
 import sys
 import time
 from dataclasses import dataclass, field
@@ -20,6 +22,8 @@ from common.window import get_bounds, WindowNotFoundError
 from common.dart_trajectory import analyse_throw_dir, summarise_trajectory
 from common.git_info import current_code_commit
 from common.auto_commit import commit_file_if_changed
+from common.vision import to_bgr
+from minigames.darts import physics
 from minigames.darts.arm_motion import ArmTracker
 from minigames.darts.detector import find_release_pose, find_game_over, find_celebration
 from minigames.darts.score import read_throw_score
@@ -50,6 +54,20 @@ REPO_ROOT = _HERE.parent.parent
 
 WINDOW_TITLE = "Legends Of Idleon"
 POLL_INTERVAL = 0.02
+
+# How the bot picks the moment to throw:
+#   "physics" — the game's own formulas (physics.py): follows the arm, works
+#               out where a dart thrown at each moment lands, and clicks at the
+#               best one. The aim below takes over for a throw when the arm or
+#               the wind can't be read.
+#   "model"   — release-pose template plus the vy bands and the E[stripe] GP.
+# The launcher sets the DARTS_AIM env var; this is the default without it.
+AIM = os.environ.get("DARTS_AIM", "model")
+PHYSICS_WATCH_S = 0.45        # follow the arm this long before planning
+PHYSICS_MAX_RMS_DEG = 2.5     # a worse fit means the swing isn't what we think
+PHYSICS_LEAD_S = 0.06         # plan clicks no sooner than this
+PHYSICS_WAIT_CLICK_S = 0.12   # this close to the click, stop watching and wait
+PHYSICS_PATIENCE_S = 8.0      # without a throw for this long, use the other aim
 
 # Template-match confidence threshold for the release pose. The hand sweeps
 # through other angles where the template matches weakly; threshold gates
@@ -449,6 +467,25 @@ class Poll:
     arm_centroid_vy: int | None  # px/s
 
 
+@dataclass
+class Aimed:
+    """A throw the physics aim made."""
+    platform: tuple[int, int]
+    wind: tuple[float, float]
+    swing: physics.Swing
+    plan: physics.Plan
+    clicked_at: float
+
+
+def _platform_moved(before: np.ndarray, after: np.ndarray) -> bool | None:
+    """The thrower's platform moves on every hit and never on a miss (989 of
+    989 recorded throws). None when it isn't in both frames."""
+    if not physics.fits_window(before.shape[1], before.shape[0]):
+        return None
+    a, b = physics.find_platform(to_bgr(before))[0], physics.find_platform(to_bgr(after))[0]
+    return None if a is None or b is None else max(abs(a[0] - b[0]), abs(a[1] - b[1])) > 1
+
+
 def _save_monitor_throw(
     sub: Path,
     poll: Poll,
@@ -464,7 +501,7 @@ def _save_monitor_throw(
     save_meta(
         sub / "meta.txt",
         timestamp=datetime.now().isoformat(),
-        release_pose=f"({poll.pose[0]},{poll.pose[1]})",
+        release_pose=f"({poll.pose[0]},{poll.pose[1]})" if poll.pose else "n/a",
         release_conf=f"{poll.conf:.3f}",
         score_diff=score_diff if score_diff is not None else "n/a",
         score_changed=score_changed_flag if score_changed_flag is not None else "n/a",
@@ -509,6 +546,13 @@ class DartsRun:
     overlay_probe_clicks: int = 0  # unknown-overlay probes since the last real pose match
     aim_skips: int = 0  # out-of-band passes skipped since the last fire (#41 dy-band aim)
     last_regime: str = regime_for_hits(0)  # throw-count stripe regime (#51); print on change
+    # Physics aim: what it has seen of the arm since the last throw.
+    arm_samples: list = field(default_factory=list)  # (time, angle)
+    platform: tuple[int, int] | None = None
+    wind: tuple[float, float] | None = None
+    plan: physics.Plan | None = None
+    aiming_since: float = field(default_factory=time.time)
+    throw_delays: list = field(default_factory=list)  # click -> throw, measured, s
 
     def announce_wind_change(self, frame: np.ndarray) -> None:
         # Wind-change watch. The game flips the wind panel (plus a "The
@@ -629,6 +673,87 @@ class DartsRun:
                   f"go_conf={poll.go_conf:.2f}) — probe click {self.overlay_probe_clicks}/{MAX_OVERLAY_PROBE_CLICKS}")
             _click_center(poll.bounds)
             self.last_celebration_click = time.time()
+
+    def aim_by_physics(self, bounds: tuple[int, int, int, int], frame: np.ndarray, seen_at: float) -> bool:
+        """Follow the arm and throw at the planned moment. False when this
+        aim can't be used now, True when it needs the next frame."""
+        if (
+            AIM != "physics"
+            or not physics.fits_window(*bounds[2:])
+            or seen_at - self.aiming_since > PHYSICS_PATIENCE_S
+        ):
+            return False
+        bgr = to_bgr(frame)
+        if not self.arm_samples:
+            self.platform, _ = physics.find_platform(bgr)
+            self.wind = physics.read_wind(bgr, parse_wind(crop_wind(frame))[0])
+            self.plan = None
+        angle = None
+        if self.platform is not None and self.wind is not None:
+            angle = physics.read_arm(bgr, self.platform)
+        if angle is None:
+            return False
+        self.arm_samples.append((seen_at, angle))
+        self.last_pose_time = self.drought_start = seen_at  # the player is on screen
+        self.overlay_probe_clicks = 0
+        if seen_at - self.arm_samples[0][0] < PHYSICS_WATCH_S or len(self.arm_samples) < 8:
+            return True
+        swing = physics.fit_swing(self.arm_samples, self.makes)
+        if swing.rms > PHYSICS_MAX_RMS_DEG:
+            return True
+        plan = self.plan = self._plan_click(swing)
+        if plan.click_at - time.time() > PHYSICS_WAIT_CLICK_S:
+            return True
+        time.sleep(max(0.0, plan.click_at - time.time()))
+        aimed = Aimed(self.platform, self.wind, swing, plan, time.time())
+        _click_center(bounds)
+        print(f"  [physics] threw at {plan.angle:+.1f} deg for height {plan.height:.0f} (red is {physics.RED_Y:.0f}), "
+              f"{self.makes} hits so far, fit {swing.rms:.2f} deg over {len(self.arm_samples)} frames")
+        self.aim_skips = 0
+        poll = Poll(bounds, frame, 0.0, None, 0.0, seen_at, None, 0, None)
+        self.record_throw(poll, {
+            "fired_at": datetime.fromtimestamp(aimed.clicked_at).isoformat(timespec="seconds"),
+            "aim_mode": "physics",
+        }, aimed)
+        return True
+
+    def _plan_click(self, swing: physics.Swing) -> physics.Plan:
+        """The best click within one swing; once there is a plan, only
+        adjust it to what the newer frames say."""
+        start, horizon = time.time() + PHYSICS_LEAD_S, 360 / swing.speed
+        if self.plan is not None and self.plan.click_at > start:
+            end = self.plan.click_at + 0.08
+            start = max(start, self.plan.click_at - 0.08)
+            horizon = end - start
+        delay = statistics.median([physics.DEFAULT_DELAY_S, *self.throw_delays])
+        return physics.plan_throw(swing, self.platform, self.wind, start, horizon, delay)
+
+    def _check_aim(self, aimed: Aimed, before: np.ndarray, flight_dir: Path | None) -> dict:
+        """Compare the flight with the plan and learn the click -> throw
+        delay. Returns the physics columns of the throw's DB row."""
+        columns = {"aim_angle_deg": aimed.plan.angle, "aim_board_y": aimed.plan.height}
+        if flight_dir is None:
+            return columns
+        try:
+            frames = [cv2.imread(str(p)) for p in sorted(flight_dir.glob("flight_*.png"))[:22]]
+            tips = physics.track_dart(to_bgr(before), frames, aimed.platform)
+            thrown = physics.fit_throw(tips, aimed.platform, aimed.wind)
+        except Exception as e:
+            print(f"  [physics] measuring the flight failed (non-fatal): {e}")
+            return columns
+        if thrown is None:
+            print(f"  [physics] flight not measured ({len(tips)} dart positions)")
+            return columns
+        delay = physics.measure_delay(aimed.swing, aimed.clicked_at, thrown.angle)
+        if delay is not None:
+            self.throw_delays.append(delay)
+        delay_text = "too slow to time" if delay is None else f"thrown {delay * 1000:.0f}ms after the click"
+        print(f"  [physics] left at {thrown.angle:+.1f} deg, reached height {thrown.height:.0f}, {delay_text}")
+        return columns | {
+            "throw_angle_deg": thrown.angle,
+            "board_y": thrown.height,
+            "throw_delay_ms": None if delay is None else round(delay * 1000),
+        }
 
     def skip_wrong_moment(self, poll: Poll) -> bool:
         """Skip (and log) a match that isn't the release pass."""
@@ -763,7 +888,7 @@ class DartsRun:
             "prev_match_y": prev_match_y,
         }
 
-    def record_throw(self, poll: Poll, fire_columns: dict) -> None:
+    def record_throw(self, poll: Poll, fire_columns: dict, aimed: Aimed | None = None) -> None:
         """Everything after the click: watch the dart land, read the
         outcome, log the throw."""
         width, height = poll.bounds[2:]
@@ -797,9 +922,14 @@ class DartsRun:
         diff_changed = None
         if score_before is not None and score_after is not None:
             diff_changed, diff_val = score_changed(score_before, score_after, threshold=SCORE_CHANGE_THRESHOLD)
+        moved = _platform_moved(poll.frame, post_frame)
+        if moved is not None:
+            diff_changed = moved
+        if diff_changed is not None:
             self._count_result(diff_changed, diff_val)
         score_columns = read_throw_score(score_before, flight_crops, score_after)
         trajectory = _analyse_flight(flight_dir)
+        physics_columns = self._check_aim(aimed, poll.frame, flight_dir) if aimed else {}
         self._update_red_chain(score_columns["bullseye"])
         _print_stripe(score_columns, diff_changed)
         log_throw(
@@ -810,6 +940,7 @@ class DartsRun:
             **wind_columns,
             **trajectory,
             **score_columns,
+            **physics_columns,
             hit=int(diff_changed) if diff_changed is not None else None,
             streak=self.streak,
             red_streak=self.red_streak,
@@ -826,6 +957,8 @@ class DartsRun:
         # start of a fresh swing cycle, not a continuation of this one.
         self.match_streak_len = 0
         self.prev_match_y = None
+        self.arm_samples.clear()
+        self.aiming_since = time.time()
 
     def _attribute_wind(self, wind_crop: np.ndarray | None) -> dict:
         """The wind columns of a throw's DB row, from its fire frame."""
@@ -848,9 +981,10 @@ class DartsRun:
             "wind_y": wind_y,
         }
 
-    def _count_result(self, changed: bool, diff: float) -> None:
-        """Count a throw as hit or miss by whether the score digits changed."""
+    def _count_result(self, changed: bool, diff: float | None) -> None:
+        """Count a throw as hit or miss."""
         self.attempts += 1
+        diff = float("nan") if diff is None else diff
         if changed:
             self.makes += 1
             self.streak += 1
@@ -956,7 +1090,15 @@ def _run_inner(
             time.sleep(1)
             continue
 
+        seen_at = time.time()
         frame = grab_region(*bounds)
+
+        # Mid-swing every frame counts, so the slow checks below wait until
+        # the arm is out of sight or the dart is thrown.
+        if bot.arm_samples:
+            if not bot.aim_by_physics(bounds, frame, seen_at):
+                bot.arm_samples.clear()
+            continue
 
         # Fast template check for the game-over screen first. Returns
         # (False, 0.0) if the template hasn't been captured yet — falls
@@ -968,6 +1110,8 @@ def _run_inner(
             return
 
         bot.announce_wind_change(frame)
+        if bot.aim_by_physics(bounds, frame, seen_at):
+            continue
         poll = bot.read_poll(bounds, frame, go_conf)
         effective_threshold = _effective_release_threshold(
             time.time() - bot.drought_start, bot.best_recent_conf, RELEASE_THRESHOLD,

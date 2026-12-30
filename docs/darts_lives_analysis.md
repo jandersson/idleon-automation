@@ -1,5 +1,8 @@
 # Darts: lives & the red-chain +1-life mechanic (#56)
 
+*The exact rules, from the game script, are in
+[`darts_physics.md`](darts_physics.md) (2026-12-30).*
+
 *Analysis 2026-06-17 over `minigames/darts/assets/darts.db` (993 throws, 56
 sessions). Cross-checked by an independent re-derivation; the fragility
 caveats below are the corrected, honest version.*
