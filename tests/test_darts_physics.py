@@ -188,13 +188,13 @@ def bot(monkeypatch, tmp_path):
 BOUNDS = (0, 0, 960, 572)
 
 
-def _watch(bot, seconds, scene=None):
+def _watch(bot, seconds, scene=None, step=0.03):
     end = bot.now[0] + seconds
     while bot.now[0] < end and not bot.clicks:
         frame = _scene(float(bot.truth.at(bot.now[0]))) if scene is None else scene
         if not bot.aim_by_physics(BOUNDS, frame, bot.now[0]):
             return False
-        bot.now[0] += 0.03
+        bot.now[0] += step
     return True
 
 
@@ -230,6 +230,25 @@ def test_other_aim_takes_over(bot, monkeypatch, why):
         at = T0 + darts.PHYSICS_PATIENCE_S + 1
     assert not bot.aim_by_physics(bounds, frame, at)
     assert bot.clicks == []
+
+
+def test_waits_while_a_notice_covers_the_thrower(bot):
+    covered = _scene(0)
+    covered[PLATFORM[1] - 60:, PLATFORM[0] - 40:PLATFORM[0] + 200] = 40
+    bot.throws_taken = 1
+    assert _watch(bot, 25.0, covered, step=5.0)  # past the patience for the older aim
+    assert bot.clicks == []
+    assert _watch(bot, 6.0)
+    assert len(bot.clicks) == 1
+    bot.clicks.clear()
+    assert not _watch(bot, darts.PHYSICS_HIDDEN_S + 5, covered, step=5.0)  # not forever
+    assert bot.clicks == []
+
+
+def test_orange_wind_reaches_the_log_and_the_older_aim():
+    speed, _, wind_x, wind_y = darts._read_wind_panel(_panel(20, -45, hearts=True, hue=8))
+    assert speed == 20
+    assert (wind_x, wind_y) == pytest.approx((-14.1, 14.1), abs=0.5)
 
 
 def test_logged_wind_keeps_the_older_readers_terms():

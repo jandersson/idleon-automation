@@ -16,6 +16,11 @@ FRAME = np.zeros((572, 960, 4), dtype=np.uint8)
 UP, RELEASE, OUT_OF_BAND = 30, -28, -90  # centroid_vy: up-swing, in the static band, too fast for it
 
 
+@pytest.fixture(autouse=True)
+def older_aim(monkeypatch):
+    monkeypatch.setattr(darts, "AIM", "model")
+
+
 class Script:
     """Feeds the loop one (seconds since the last poll, conf, vy, pose_y)
     per tick, then the game-over screen."""

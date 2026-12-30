@@ -40,11 +40,13 @@ which is a miss.
 
 ## Between throws
 
-- The platform moves on every hit and never on a miss (989 of 989 recorded
-  throws). The bot counts hits by that, not by the score digits.
+- The platform never moves on a miss, and moves on almost every hit: in 4 of
+  the 676 hits of the long game below it landed where it was, each time at
+  the left edge. The bot counts a hit when the platform or the score changes.
 - Every 6 hits the wind changes: 60% a new one (always, if there was none),
   otherwise none. Each part of it is up to 30·h/(h+40) mph.
-- The panel shows the wind speed rounded up. The wind blows **the way the
+- The panel shows the wind speed rounded up. The arrow is blue below 10 mph,
+  pink below 18 and orange from there. The wind blows **the way the
   arrow points**: 26 of 26 wind states in the recordings. `parse_wind` reports
   the opposite direction. The E[stripe] GP was trained on that, so it stays;
   the physics aim uses `physics.read_wind`.
@@ -68,10 +70,27 @@ which is a miss.
 | 30 ms | 334 |
 | 45 ms | 150 |
 
-The best game with the older aim is 171. A bullseye leaves about 59 ms to
+A bullseye leaves about 59 ms to
 click at the start, 29 ms after 25 hits and 18 ms after 100, so the click
 timing decides how far a game goes. The bot measures the delay from click to
 throw on each flight (`throw_delay_ms`) and corrects for it.
+
+## The first live game
+
+2026-12-30, one game, **score 3,137** (best with the older aim: 171). 676 hits
+in 748 throws, 342 bullseyes, 62 minutes, winds up to 28 mph.
+
+- 20 of the 72 misses were the bot's own mistakes, fixed since: it read the
+  orange arrow as calm (11 misses in a row), and a check that took the wind
+  from a dart's flight replaced a right reading with a wrong one (9 in a row;
+  removed). It now stops after five misses in a row and leaves the game open.
+- The game's own notices ("Ding, that's time!") can cover the thrower for half
+  a minute. The bot waits for up to a minute instead of clicking blind.
+- The rest is click timing. The delay from click to throw spreads by 7 ms
+  (4 to 41 ms, median 21). The arm speeds up with every hit, so the same
+  spread costs more: height spread 22 px in the first 100 throws of the last
+  run, 57 px at the end, and 2 misses in 100 became 21 in 93. Of the 43 misses
+  with a measured delay, 41 had one under 12 ms or over 30 ms.
 
 ## Limits
 

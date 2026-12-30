@@ -271,11 +271,13 @@ investigations:
 - **The rules are known exactly** (2026-12-30): arm swing, flight, wind,
   board, lives and bonuses come from the game script and match the recorded
   throws; see `docs/darts_physics.md`. `minigames/darts/physics.py` plans the
-  click from them (`DARTS_AIM=physics`, or Aim in the launcher). Don't fit
-  models to things the script already states. The platform moves on every hit
-  and never on a miss, so that decides hit or miss, not the score digits.
-  The findings below describe the older `model` aim, which is the default
-  until the physics aim has done better in live games.
+  click from them. It is the default aim since its first live game (score
+  3,137 against 171 before). Don't fit models to things the script already
+  states. A hit is a moved platform or a changed score; the platform never
+  moves on a miss. What limits the score now is the 7 ms spread of the delay
+  from click to throw, not the aim.
+  The findings below describe the older `model` aim (`DARTS_AIM=model`), which
+  only takes a throw when the wind or the arm can't be read.
 - **The stripe outcome IS steerable — vertically, via dy-at-fire**
   (corrected 2026-06-10, same day as the first analysis, which measured
   the wrong axis: landing_x is a mid-flight horizontal proxy and is

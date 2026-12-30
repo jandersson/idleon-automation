@@ -115,7 +115,7 @@ MINIGAMES = [
                 "label": "Aim",
                 "env": "DARTS_AIM",
                 "values": ["physics", "model"],
-                "default": "model",
+                "default": "physics",
             },
         ],
     },

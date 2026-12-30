@@ -63,13 +63,14 @@ POLL_INTERVAL = 0.02
 #               the wind can't be read.
 #   "model"   — release-pose template plus the vy bands and the E[stripe] GP.
 # The launcher sets the DARTS_AIM env var; this is the default without it.
-AIM = os.environ.get("DARTS_AIM", "model")
+AIM = os.environ.get("DARTS_AIM", "physics")
 PHYSICS_WATCH_S = 0.45        # follow the arm this long before planning
 PHYSICS_MAX_RMS_DEG = 2.5     # a worse fit means the swing isn't what we think
 PHYSICS_LEAD_S = 0.06         # plan clicks no sooner than this
 PHYSICS_WAIT_CLICK_S = 0.12   # this close to the click, stop watching and wait
 PHYSICS_PATIENCE_S = 8.0      # without a throw for this long, use the other aim
 MAX_MISSES_IN_A_ROW = 5       # then something is being misread: stop, and leave the game its lives
+PHYSICS_HIDDEN_S = 60.0       # wait this long while a notice from the game covers the thrower
 PHYSICS_COUNT_HITS_S = 5.0    # watch a game that was already running this long to count its hits
 
 # Template-match confidence threshold for the release pose. The hand sweeps
@@ -491,6 +492,14 @@ def _wind_columns(wind: tuple[float, float]) -> dict:
     return {"wind_speed": speed, "wind_angle_deg": math.degrees(math.atan2(y, x)), "wind_x": x, "wind_y": y}
 
 
+def _read_wind_panel(frame: np.ndarray) -> tuple:
+    """parse_wind's (speed, angle, wind_x, wind_y). physics.read_wind also
+    knows the orange arrow and the hearts, but only at the usual window size."""
+    bgr = to_bgr(frame)
+    wind = physics.read_wind(bgr) if physics.fits_window(bgr.shape[1], bgr.shape[0]) else None
+    return parse_wind(crop_wind(frame)) if wind is None else tuple(_wind_columns(wind).values())
+
+
 def _platform_moved(before: np.ndarray, after: np.ndarray) -> bool | None:
     """The thrower's platform never moves on a miss. It moves on a hit, but may
     land where it was: late in a game it is pinned to the left edge. None when
@@ -609,7 +618,7 @@ class DartsRun:
         if diff < WIND_DEDUP_THRESHOLD:
             return
         self.last_wind_crop = wind_now
-        wind = parse_wind(wind_now)
+        wind = _read_wind_panel(frame)
         speed, angle = wind[:2]
         parse_key = (speed, None if angle is None else round(angle))
         if parse_key != self.last_wind_parse:
@@ -718,10 +727,21 @@ class DartsRun:
             or seen_at - self.aiming_since > PHYSICS_PATIENCE_S
         ):
             return False
+
         bgr = to_bgr(frame)
         if not self.arm_samples:
             self.platform, _ = physics.find_platform(bgr)
             self.plan = None
+            if (
+                self.platform is None and self.throws_taken
+                and seen_at - self.last_pose_time < PHYSICS_HIDDEN_S
+                and physics.read_wind(bgr) is not None
+                and not find_celebration(frame)[0]
+            ):
+                # The game is running, but one of its notices ("Ding, that's
+                # time!") covers the thrower. A click now would throw blind.
+                self.aiming_since = seen_at
+                return True
         if self.plan is None:  # the arrow may still be turning in the first frames
             self.wind = physics.read_wind(bgr)
             if self.platform is not None and self.wind is None and not self.told_wind:
@@ -883,7 +903,7 @@ class DartsRun:
             or not active_model.supports_pose(pose_y)
         ):
             return None, None
-        wind_speed, _, wind_x, wind_y = parse_wind(crop_wind(poll.frame))
+        wind_speed, _, wind_x, wind_y = _read_wind_panel(poll.frame)
         if wind_x is None:
             return None, None
         model_aim = model_vy_band(active_model, wind_x, wind_y, pose_y)
@@ -945,7 +965,7 @@ class DartsRun:
         # updates after the dart lands, so the region still shows the
         # pre-throw value here.
         score_before = capture_region_gray(_HERE, "score", *poll.bounds)
-        wind_columns = self._attribute_wind(wind_crop)
+        wind_columns = self._attribute_wind(poll.frame, wind_crop)
         if aimed is not None:
             wind_columns |= _wind_columns(aimed.wind)
         # Per-throw monitor folder is allocated up-front so flight frames
@@ -1010,14 +1030,14 @@ class DartsRun:
         self.told_wind = False
         self.aiming_since = time.time()
 
-    def _attribute_wind(self, wind_crop: np.ndarray | None) -> dict:
+    def _attribute_wind(self, frame: np.ndarray, wind_crop: np.ndarray | None) -> dict:
         """The wind columns of a throw's DB row, from its fire frame."""
         # (Wind-change announcements happen in the per-poll watch at the
         # top of the loop, the poll the panel flips — not here. This
         # block only attributes the fire-frame wind to the throw row.)
         n_wind_before = len(self.wind_seen)
         sample_name = match_or_save_wind_sample(wind_crop, self.wind_seen, WIND_DEDUP_THRESHOLD)
-        wind = parse_wind(wind_crop)
+        wind = _read_wind_panel(frame)
         speed, angle, wind_x, wind_y = wind
         if speed:
             print(f"  [wind] {describe_wind(*wind)}")

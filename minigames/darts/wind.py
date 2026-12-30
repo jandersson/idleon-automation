@@ -19,6 +19,9 @@ Parsing (#41 step 2):
   convention (y positive = down, matching platform_vy and everything
   else in the repo). Speed is recoverable as the vector norm. Calm
   ("None", no arrow pixels) → (0, None, 0.0, 0.0).
+
+The bot only uses this when `physics.read_wind` can't read the panel. That one
+also knows the orange arrow (18 mph and up), which reads as calm here.
 """
 import math
 import sys
