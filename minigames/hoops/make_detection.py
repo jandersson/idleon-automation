@@ -37,6 +37,8 @@ def _reanchor_session_score(
         # the game between shots, mid-session) so we don't credit the bot
         # for the user's points on the next shot.
         stats["session_score"] = score_before_int
+    if score_before_int is not None and score_before_int >= stats.get("session_score", 0):
+        stats["unread_points"] = 0
     return stats.get("session_score", 0)
 
 
@@ -69,7 +71,8 @@ def _log_shot_result(
         plausible: MAKE (+1 or +2). Update session_score.
       - If increment is >2 (e.g. OCR misread "8" as "17"): reject as
         misread — almost certainly a tesseract error, since you can't
-        score >2 in a single shot.
+        score >2 in a single shot. One more is allowed after a make whose
+        points were never read (stats["unread_points"]).
     """
     # Counted before the return below: the next shot's index, and with it the
     # back-rim A/B arm, is derived from this total.
@@ -82,7 +85,12 @@ def _log_shot_result(
     if score_after_int is not None:
         inferred_increment = score_after_int - session_score
 
-    plausible_inc = inferred_increment is not None and 1 <= inferred_increment <= 2
+    # A make credited from the hoop's respawn counted 1 point but may have
+    # been worth 2, so one more point can show up in this shot's reading.
+    max_inc = 2 + stats.get("unread_points", 0)
+    plausible_inc = inferred_increment is not None and 1 <= inferred_increment <= max_inc
+    if score_after_int is not None:
+        stats["unread_points"] = 0
     trajectory_plausible = (
         ball_x_at_rim is None
         or hoop_x is None

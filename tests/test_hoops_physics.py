@@ -114,6 +114,17 @@ def test_height_jump_proves_a_make_while_the_hoop_slides():
     assert not _respawn_implies_make(prev, (620, 380), False, 30, 0.99)  # height moves too
 
 
+def test_make_after_a_respawn_credited_two_pointer_is_accepted():
+    """Live 2026-12-30: 12 -> 14 was credited as +1 from the respawn, then
+    14 -> 16 looked like +3 and was logged as a miss."""
+    from minigames.hoops.make_detection import _log_shot_result
+    crop = np.zeros((10, 20), np.uint8)
+    stats = {"makes": 7, "attempts": 7, "session_score": 13, "unread_points": 1}
+    assert _log_shot_result(stats, crop, crop, score_before_int=4, score_after_int=16)[0]
+    assert (stats["session_score"], stats["unread_points"]) == (16, 0)
+    assert not _log_shot_result(stats, crop, crop, score_after_int=19)[0]  # no slack left
+
+
 def _session(monkeypatch, tmp_path, score, hoop_x):
     """A session that has watched the platform and hoop for 3 s, up to now."""
     from minigames.hoops import main

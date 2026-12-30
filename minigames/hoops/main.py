@@ -1101,6 +1101,7 @@ class _Session:
         # score was seen).
         if not last["anchor_advanced"]:
             self.stats["session_score"] += 1
+            self.stats["unread_points"] = 1  # it may have been a 2-pointer
         print(
             f"  [respawn] hoop {last['hoop_key']} -> {new_key} after an unconfirmed shot — "
             f"retro-marking shot id={last['id']} as MAKE (clean={clean_value}) | "
