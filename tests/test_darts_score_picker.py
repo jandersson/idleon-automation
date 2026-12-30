@@ -56,9 +56,8 @@ def test_vote_among_multiple_valid_increments():
 
 
 def test_no_valid_increment_returns_none_none():
-    """When every candidate produces an out-of-set increment (a misread —
-    the score can only move +1/+2/+3/+5 per throw), return (None, None)
-    rather than logging a bogus 10/20 (#78). hit/miss is captured
+    """When every candidate produces an out-of-set increment (a misread),
+    return (None, None) rather than logging a bogus step (#78). hit/miss is captured
     separately by the score diff, so nothing of value is lost."""
     after, incr = _pick_best_score_after(
         score_before_int=10,
@@ -97,5 +96,8 @@ def test_read_throw_score_columns(monkeypatch):
     assert (red["bullseye"], red["stripe_color"]) == (1, "red")
     green = score.read_throw_score(10, [], 13)
     assert (green["bullseye"], green["stripe_color"]) == (0, "green")
+    third_in_a_row = score.read_throw_score(78, [78, 88], 88)
+    assert third_in_a_row["score_increment"] == 10
+    assert (third_in_a_row["bullseye"], third_in_a_row["stripe_color"]) == (1, "red")
     unread = score.read_throw_score(10, [None], None)
     assert (unread["bullseye"], unread["stripe_color"]) == (None, None)

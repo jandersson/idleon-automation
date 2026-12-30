@@ -27,7 +27,7 @@ import sqlite3
 
 # Score values a hit can produce (Throwy Darts stripes). Kept in sync
 # with score.STRIPE_COLOR_BY_INCREMENT by the unit tests.
-VALID_INCREMENTS = frozenset({1, 2, 3, 5})
+VALID_INCREMENTS = frozenset({1, 2, 3, 5, 10, 30})  # 10 and 30: a bullseye with a streak bonus
 
 # Sample floor before the model replaces the static band. ~150 was the
 # agreed bar (#41): enough vy spread from the aim-gated sessions and
@@ -182,7 +182,7 @@ def fetch_stripe_rows(
         if hit:
             if increment not in VALID_INCREMENTS:
                 continue
-            score = float(increment)
+            score = float(min(increment, 5))
         else:
             score = 0.0
         rows.append((float(wind_x), float(wind_y), float(vy), float(pose_y), score))

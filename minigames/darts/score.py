@@ -15,6 +15,9 @@ STRIPE_COLOR_BY_INCREMENT: dict[int, str] = {
     3: "green",
     2: "yellow",
     1: "gray",
+    # Every third bullseye in a row pays 5 more, every ninth another 20.
+    10: "red",
+    30: "red",
 }
 
 # Valid post-throw score increments. Tesseract loves misreading the +5
@@ -31,9 +34,9 @@ def _pick_best_score_after(
     """Choose (score_after_int, score_increment) from a list of OCR
     candidates by requiring the increment to be in VALID_SCORE_INCREMENTS.
     Vote among valid candidates by frequency; return (None, None) when
-    nothing passes the sanity check (#78) — the score can only move by
-    +1/+2/+3/+5 per throw, so an out-of-set reading (e.g. a doubled-digit
-    10/20 misread) is a misread, not data. hit/miss is captured separately
+    nothing passes the sanity check (#78) — the score only moves by
+    the steps in STRIPE_COLOR_BY_INCREMENT, so an out-of-set reading is a
+    misread, not data. hit/miss is captured separately
     by the score-region diff, so dropping it loses nothing.
 
     Returns (best_after, best_increment). When score_before_int is None we
@@ -52,8 +55,7 @@ def _pick_best_score_after(
         best_incr = incr_counts.most_common(1)[0][0]
         best_after = next(a for i, a in valid if i == best_incr)
         return best_after, best_incr
-    # No valid increment: an out-of-set reading (e.g. a doubled-digit
-    # 10/20 misread) is untrustworthy, so return unknown for both rather
+    # No valid increment: an out-of-set reading is untrustworthy, so return unknown for both rather
     # than logging a bogus increment (#78). hit/miss is unaffected — it's
     # read from the score-region diff (diff_changed), not this value.
     return None, None
@@ -78,9 +80,6 @@ def read_throw_score(score_before, flight_crops: list, score_after) -> dict:
         "score_before_int": score_before_int,
         "score_after_int": score_after_int,
         "score_increment": increment,
-        # bullseye = score_increment of exactly 5 (per Throwy Darts'
-        # +1/+2/+3/+5 stripe scoring). Used by future Nine-Dart-Finish
-        # streak tightening.
-        "bullseye": int(increment == 5) if increment is not None else None,
+        "bullseye": int(increment >= 5) if increment is not None else None,
         "stripe_color": STRIPE_COLOR_BY_INCREMENT.get(increment),
     }

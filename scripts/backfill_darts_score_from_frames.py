@@ -125,7 +125,7 @@ def main() -> None:
             invalid += 1
             continue
         hit = 1 if inc > 0 else 0
-        bullseye = 1 if inc == 5 else 0
+        bullseye = 1 if inc >= 5 else 0
         stripe_color = STRIPE_COLOR_BY_INCREMENT.get(inc) if inc > 0 else None
         conn.execute(
             "UPDATE throws SET score_before_int=?, score_after_int=?, "
