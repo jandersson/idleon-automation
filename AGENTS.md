@@ -127,7 +127,7 @@ This also means: never hardcode screen coordinates. Always express positions rel
 
 Two approaches are in use; pick whichever fits the visual cue:
 
-- **Template matching** (`hoops`): `cv2.matchTemplate` with `TM_CCOEFF_NORMED`, region-restricted (right half for hoop, left half for platform) to cut false positives. Templates must be captured *through the same pipeline as the live bot* — that's what `hoops-capture` is for. Cropping a template from a manual screenshot will mismatch because of color-space and scaling differences.
+- **Template matching** (`hoops`): `cv2.matchTemplate` with `TM_CCOEFF_NORMED`, region-restricted (right 60% for hoop, left half for platform) to cut false positives. Templates must be captured *through the same pipeline as the live bot* — that's what `hoops-capture` is for. Cropping a template from a manual screenshot will mismatch because of color-space and scaling differences.
 - **HSV color masking** (`chopping`): `common.vision.hsv_mask` ranges, with priority resolution (gold > green > red). Always tune via the `<minigame>-calibrate` script, which dumps per-range mask overlays to `calibration/`.
 
 ### Click timing
@@ -222,8 +222,8 @@ investigations:
   selectable via the launcher dropdown but shouldn't be promoted without
   a much larger sample showing separation.
 
-- **`make_prob` is the validated default predictor** (`PREDICTOR_KIND`
-  in `minigames/hoops/main.py`, promoted per issue #38). It models
+- **`make_prob` is the fallback predictor** (the default from issue #38
+  until `physics` replaced it on 2026-12-30, see below). It models
   P(make | hoop_x, hoop_y, platform_y, platform_vy) directly — a GP
   classifier on every velocity-instrumented shot (label = respawn-
   corrected `made`, so clank=0; reach-censoring that defeats the
@@ -262,9 +262,9 @@ investigations:
 - **The shot physics is known exactly** (2026-12-30): the formulas come
   from the game script and live in `minigames/hoops/physics.py`; see
   `docs/hoops_findings.md` ("The game's own physics"). Don't fit models
-  to things the script already states. Make rates at score 10+ in rows
-  before that date are too low (about a third of the makes were logged
-  as misses).
+  to things the script already states. It has been the default aim since
+  its first live game (51 of 51, final score 88). After the first make, the
+  hearts decide make or miss (`made_source='lives'`), not the score OCR.
 
 ### Darts: established findings
 

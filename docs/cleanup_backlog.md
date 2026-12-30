@@ -121,3 +121,10 @@ the old code (except the hoops tolerance, which changes nothing).
       (0.563-0.586), so an adapted threshold can throw on it. Two logged throws
       did. A floor of 0.59 stops that, but spawns that peak at 0.58-0.62 would
       no longer adapt.
+- [ ] Hoops: a score misread too high sticks. `session_score` only goes up and
+      `physics` takes the hoop's speed from it, so one "117" for 17 would stop
+      every plan until the game ends. 4 of 1,914 rows hold a reading of 100+.
+      With the hearts counted, the total can rise by at most 2 per make.
+- [ ] All bots: `make_shot_dir` names folders by shot number and time of day,
+      so a folder can repeat on another day and mix two shots' frames (hoops
+      `shot_008_201559`, 2026-06-10 and 2026-06-15). Put the date in the name.

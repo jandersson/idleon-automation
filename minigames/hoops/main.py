@@ -156,12 +156,15 @@ Y_TOLERANCE = 6
 # HOOPS_PREDICTOR_KIND env var; this constant is the default when the
 # env var is unset (e.g. running `uv run hoops` directly).
 #
-# Default promoted "gp" → "make_prob" 2026-06-10 (#38): 55/83 = 66.3%
+# Default promoted "make_prob" → "physics" 2026-12-30 (#76): 51/51 in its
+# first live game, Wilson 95% CI [93.0%, 100%], against 49.7-67.6% for
+# make_prob's model picks (n=112). docs/hoops_findings.md has the replays.
+# Before that, "gp" → "make_prob" 2026-06-10 (#38): 55/83 = 66.3%
 # post-policy non-explore makes, Wilson 95% CI [0.556, 0.755] — lower
 # bound clear of the #37 policy stack's entire CI [0.273, 0.433]
 # (n=132). Per-session rates 57-77% with no decay. Measured by
 # scripts/check_38_promotion.py.
-PREDICTOR_KIND = os.environ.get("HOOPS_PREDICTOR_KIND", "make_prob")
+PREDICTOR_KIND = os.environ.get("HOOPS_PREDICTOR_KIND", "physics")
 
 # Physics aim: how much motion to watch before planning, how far ahead to
 # look, and when to give up and let make_prob take the shot.

@@ -77,7 +77,7 @@ def _buckets(conn, cols: set[str], gameplay: str) -> list[dict]:
     NULL rows that make at ~14% in the hard mid-band. That makes a bucket
     look pesky even where the current default (make_prob) does ~64% (the
     2026-06-15 (588,340) "26%" false alarm). mp_shots/mp_makes count only
-    make_prob rows, so reviewers can read the CURRENT bot's make rate per
+    make_prob and physics rows (the default aims since June 2026), so reviewers can read the CURRENT bot's make rate per
     bucket instead of the predictor-blended one. (0 when the DB predates
     the predictor_kind column.)"""
     kind = "predictor_kind" if "predictor_kind" in cols else "NULL AS predictor_kind"
@@ -95,7 +95,7 @@ def _buckets(conn, cols: set[str], gameplay: str) -> list[dict]:
         made = bool(row["made"])
         b["shots"] += 1
         b["makes"] += made
-        if row["predictor_kind"] == "make_prob":
+        if row["predictor_kind"] in ("make_prob", "physics"):
             b["mp_shots"] += 1
             b["mp_makes"] += made
         session = row["session_started"]

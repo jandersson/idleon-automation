@@ -82,8 +82,8 @@ you care about specifics.
 ## How a shot works (end to end)
 
 1. **Detect rim** — `find_rim` in `detector.py` template-matches `rim.png`
-   against the right half of the frame at multiple scales. Returns
-   (hoop_x, hoop_y) at conf ≥ 0.45.
+   (its upper half) against the right 60% of the frame at multiple scales.
+   Returns (hoop_x, hoop_y) at conf ≥ 0.8.
 2. **Pick target** — `_Session._select_target` starts from the fitted
    per-direction predictor (`_compute_offset`) plus a perturbation if
    previous shots at this hoop missed (see below). With the default
@@ -96,8 +96,9 @@ you care about specifics.
    positional jitter. Nothing runs between the decision and the click.
 5. **Capture flight** — frames written to
    `assets/monitor/shot_NNN_<ts>/flight_*.png` for 4 seconds.
-6. **Detect make/miss** (`make_detection.py`) — a make needs the first
-   three signals to agree; the start prompt disappearing, the hoop
+6. **Detect make/miss** (`make_detection.py`) — after the first make the
+   hearts decide: a miss always costs one (`count_lives`). While no hearts
+   show, a make needs the first three signals below to agree; the start prompt disappearing, the hoop
    respawning or a later score can also prove one:
    - **OCR** (`common.score_ocr.read_score`) — multi-pass tesseract
      voting on the score region, 4 passes (PSM 8, 10, inverted, dilated)
@@ -121,10 +122,10 @@ you care about specifics.
 ## Predictor
 
 `PREDICTOR_KIND` in `main.py` selects an implementation from
-`common/predictor.py`. The default, `make_prob`, models the chance of a
+`common/predictor.py`. `make_prob` models the chance of a
 make from the hoop position, platform height and platform velocity, and
 falls back to a per-direction GP until enough shots carry a velocity.
-`physics` simulates the shot with the game's own formulas instead
+The default, `physics`, simulates the shot with the game's own formulas instead
 (`minigames/hoops/physics.py`) and falls back to `make_prob`.
 The alternatives (`knn`, `bivariate`, `gp`, `trajectory_*`) are described
 above the constant and in `docs/predictors.md`. Rows come from
@@ -151,7 +152,7 @@ back into the predictor on next session.
 
 | Constant | Purpose | When to revisit |
 |---|---|---|
-| `PREDICTOR_KIND` ("make_prob") | Which predictor aims | A/B comparing predictor variants |
+| `PREDICTOR_KIND` ("physics") | Which predictor aims | A/B comparing predictor variants |
 | `Y_TOLERANCE` (6) | Px window around target_y to fire on `in_window` | If bot fires too often or never |
 | `REQUIRED_DIRECTION` ("up") | Default platform direction at fire; `make_prob` picks its own, and hoops at y ≥ `LOW_HOOP_DOWN_THRESHOLD` default to "down" | Have not had reason to flip since the dir=up regime was found |
 | `PERTURBATION_SEQUENCE` | Miss-driven offset sweep | If stuck regions need wider exploration |
@@ -161,8 +162,9 @@ back into the predictor on next session.
 ## Open problems
 
 1. **Hoop drift during the flight** (#76) and the **oval phase after 20
-   makes** (#59) — solved in `physics.py`, which has not played a live
-   game yet. With `make_prob` both still cost shots.
+   makes** (#59) — solved in `physics.py`, the default since
+   2026-12-30 (51 of 51 in its first live game). With `make_prob` both
+   still cost shots.
 2. **`physics.py` only fits a 960x572 window.** Other sizes fall back to
    `make_prob`.
 3. **Tesseract is unreliable on tiny pixel-art digits.** Multi-pass

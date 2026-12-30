@@ -236,12 +236,30 @@ What the replays of recorded shots showed:
   safe shots made 78% (n=45) and hopeless ones 5% (n=39).
 - **Makes from score 10 were under-logged.** 29 of 77 makes in those
   recordings were logged as misses: the hoop jumped to a new spot after the
-  shot. Rates from `shots.db` at score 10+ before this date are too low, and
-  `make_prob` trained on those labels. A jump in hoop height now counts as a
-  make up to score 29.
+  shot. See "Hearts settle a shot" below.
 - **Prediction holds live.** Fitted on 3 s of a sliding hoop, platform and
   hoop stayed within 1 px on average up to 12 s ahead.
 
 `HOOPS_PREDICTOR_KIND=physics` selects the planner. It clicks inside a
 scoring stretch, prefers clean 2-pointers, and measures the click->release
 delay from every flight (`release_delay_ms`).
+
+**Live, 2026-12-30:** `physics` made 51 of 51 shots in its first game
+(Wilson 95% CI 93.0-100%) and finished on 88. `make_prob` made 7 of 10 in
+the game before, finishing on 10, and 58.9% (49.7-67.6%) of 112 model picks.
+The intervals don't overlap, so `physics` is the default from here on.
+
+All three misses that ended the game were `make_prob` shots, taken after
+`physics` had found no plan for 15 s. The rim search started at the middle of
+the window, and at score 78 and 88 the hoop slid left of it: wrong positions
+there spoiled the fit (5.6-8.2 px off, limit 5). Searching from 40% of the
+width brings the same frames to 0.7-1.5 px, with a shot at every platform
+phase tried. Matching only the rim's upper half also places low hoops that
+hang past the bottom edge.
+
+**Hearts settle a shot.** That game was logged as 36 makes of 55; it was 52.
+The score reader drops digits from two-digit scores. Every miss after the
+first make costs a heart, so counting hearts before and after gives the
+result (`made_source='lives'`). It agrees with the next score reading in 579
+of 580 past shots, and the odd one is a misread score. 126 past rows logged
+as misses were corrected this way.
