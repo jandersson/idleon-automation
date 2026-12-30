@@ -1,3 +1,4 @@
+import math
 import os
 import sqlite3
 import statistics
@@ -478,6 +479,17 @@ class Aimed:
     clicked_at: float
 
 
+def _wind_columns(wind: tuple[float, float]) -> dict:
+    """The physics aim's wind in parse_wind's terms: whole mph, and the
+    direction the arrow comes from."""
+    mph = math.hypot(*wind)
+    if mph == 0:
+        return {"wind_speed": 0, "wind_angle_deg": None, "wind_x": 0.0, "wind_y": 0.0}
+    speed = math.ceil(mph - 1e-6)
+    x, y = (-speed * v / mph for v in wind)
+    return {"wind_speed": speed, "wind_angle_deg": math.degrees(math.atan2(y, x)), "wind_x": x, "wind_y": y}
+
+
 def _platform_moved(before: np.ndarray, after: np.ndarray) -> bool | None:
     """The thrower's platform moves on every hit and never on a miss (989 of
     989 recorded throws). None when it isn't in both frames."""
@@ -554,6 +566,7 @@ class DartsRun:
     plan: physics.Plan | None = None
     aiming_since: float = field(default_factory=time.time)
     throw_delays: list = field(default_factory=list)  # click -> throw, measured, s
+    flight_wind: dict = field(default_factory=dict)  # wind number -> wind seen in a flight, when the panel was misread
     told_wind: bool = False  # said that the wind can't be read, for this throw
 
     def announce_wind_change(self, frame: np.ndarray) -> None:
@@ -691,8 +704,9 @@ class DartsRun:
         bgr = to_bgr(frame)
         if not self.arm_samples:
             self.platform, _ = physics.find_platform(bgr)
-            self.wind = physics.read_wind(bgr)
             self.plan = None
+        if self.plan is None:  # the arrow may still be turning in the first frames
+            self.wind = self.flight_wind.get(self.makes // physics.WIND_LASTS_HITS) or physics.read_wind(bgr)
             if self.platform is not None and self.wind is None and not self.told_wind:
                 self.told_wind = True
                 print("  [physics] can't read the wind — the older aim takes this throw")
@@ -753,6 +767,11 @@ class DartsRun:
             frames = [cv2.imread(str(p)) for p in sorted(flight_dir.glob("flight_*.png"))[:22]]
             tips = physics.track_dart(to_bgr(before), frames, aimed.platform)
             thrown = physics.fit_throw(tips, aimed.platform, aimed.wind)
+            if thrown is not None and math.dist(thrown.wind, aimed.wind) > physics.WIND_MISREAD_MPH:
+                thrown = physics.fit_throw(tips, aimed.platform, thrown.wind, slack=100.0) or thrown
+                self.flight_wind[aimed.swing.hits // physics.WIND_LASTS_HITS] = thrown.wind
+                print("  [physics] the flight shows wind ({:+.1f}, {:+.1f}), not ({:+.1f}, {:+.1f}) — "
+                      "using that until it changes".format(*thrown.wind, *aimed.wind))
         except Exception as e:
             print(f"  [physics] measuring the flight failed (non-fatal): {e}")
             return columns
@@ -915,6 +934,8 @@ class DartsRun:
         # pre-throw value here.
         score_before = capture_region_gray(_HERE, "score", *poll.bounds)
         wind_columns = self._attribute_wind(wind_crop)
+        if aimed is not None:
+            wind_columns |= _wind_columns(aimed.wind)
         # Per-throw monitor folder is allocated up-front so flight frames
         # have a destination. throws_taken hasn't been incremented yet —
         # do it now so the folder index matches the meta written below.

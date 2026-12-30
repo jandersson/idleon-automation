@@ -44,6 +44,7 @@ RING = np.array([0, 1, 2, 3, 2, 1, 0])  # per stripe, 3 = red
 RED_Y = (WIRES[2] + WIRES[3]) / 2
 # Hits after which gray, then tan, count as a miss.
 GRAY_BUSTS_AT, TAN_BUSTS_AT = 10, 26
+WIND_LASTS_HITS = 6
 
 # What a throw is worth to the planner. Red pays 5 and every third one in a
 # row adds 5 points and a life. A miss costs a life.
@@ -105,11 +106,12 @@ def read_arm(bgr: np.ndarray, platform: tuple[int, int]) -> float | None:
 
 
 def _arrow_shades(crop: np.ndarray) -> np.ndarray:
-    """0 for the background, 1 for the arrow's dark tail up to 2 for its pale head."""
+    """0 for the background, 1 for the arrow's strong-coloured tail up to 2 for
+    its pale head. The arrow is blue below 10 mph, pink below 18, then orange,
+    and always brighter than the panel."""
     hsv = cv2.cvtColor(crop, cv2.COLOR_BGR2HSV)
-    arrow = cv2.inRange(hsv, (80, 0, 110), (115, 255, 255)) | cv2.inRange(hsv, (125, 0, 130), (170, 255, 255))
     pale = np.clip((200 - hsv[..., 1].astype(np.float32)) / 100, 0, 1)
-    return np.where(arrow > 0, 1 + pale, 0).astype(np.float32)
+    return np.where(hsv[..., 2] > 125, 1 + pale, 0).astype(np.float32)
 
 
 def _unit(rows: np.ndarray) -> np.ndarray:
@@ -158,9 +160,9 @@ def read_wind(bgr: np.ndarray) -> tuple[float, float] | None:
     read. It blows the way the arrow points."""
     y0, y1, x0, x1 = _ARROW_BOX
     seen = _arrow_shades(bgr[y0:_HEARTS_TOP, x0:x1])
-    if (seen > 0).sum() < 50:
-        return 0.0, 0.0  # "Wind: None"
     speed = _read_speed(bgr)
+    if (seen > 0).sum() < 50:
+        return (0.0, 0.0) if speed is None else None  # "Wind: None"
     match = _turned_arrows() @ _unit(seen.reshape(1, -1))[0]
     angle = int(match.argmax())
     if speed is None or match[angle] < _ARROW_MIN_MATCH:
@@ -300,6 +302,9 @@ def track_dart(before: np.ndarray, frames: list[np.ndarray], platform: tuple[int
     return tips
 
 
+WIND_MISREAD_MPH = 4.0           # a flight this far from the panel's wind means the panel was misread
+
+
 class Thrown(NamedTuple):
     angle: float
     height: float                # where it reached the board, 9999 if it didn't
@@ -307,9 +312,12 @@ class Thrown(NamedTuple):
     rms: float
 
 
-def fit_throw(tips: list[tuple[float, float]], platform: tuple[int, int], wind: tuple[float, float]) -> Thrown | None:
+def fit_throw(
+    tips: list[tuple[float, float]], platform: tuple[int, int], wind: tuple[float, float], slack: float = 3.0,
+) -> Thrown | None:
     """The angle a dart left at, from its path. The wind may move a little from
-    the panel's reading, which is rounded. None when the path doesn't fit."""
+    the panel's reading, which is rounded: `slack` mph costs as much as a tip
+    1 px off. None when the path doesn't fit."""
     if len(tips) < 6:
         return None
     tx, ty = np.array(tips).T
@@ -317,7 +325,7 @@ def fit_throw(tips: list[tuple[float, float]], platform: tuple[int, int], wind: 
     def error(q):
         xs, ys = fly(platform, q[0], (q[1], q[2]))
         off = np.interp(tx, xs[:, 0], ys[:, 0]) - ty
-        return np.append(off, [(q[1] - wind[0]) / 3, (q[2] - wind[1]) / 3])
+        return np.append(off, [(q[1] - wind[0]) / slack, (q[2] - wind[1]) / slack])
 
     grid = np.arange(-75.0, 35.0, 3.0)
     first = min(grid, key=lambda a: float((error((a, *wind)) ** 2).sum()))

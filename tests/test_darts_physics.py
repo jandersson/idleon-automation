@@ -107,10 +107,14 @@ def test_reads_platform_and_arm(angle):
     assert P.find_platform(np.zeros_like(img))[0] is None
 
 
-def _panel(speed, angle, hearts=False):
+def _panel(speed, angle, hearts=False, hue=None):
     """A window with the wind panel drawn from the game's own pieces."""
     img = np.zeros((572, 960, 3), np.uint8)
     arrow = cv2.imread(str(P._ARROW))
+    if hue is not None:
+        hsv = cv2.cvtColor(arrow, cv2.COLOR_BGR2HSV)
+        hsv[hsv[..., 2] > 125, 0] = hue
+        arrow = cv2.cvtColor(hsv, cv2.COLOR_HSV2BGR)
     y0, y1, x0, x1 = P._ARROW_BOX
     turn = cv2.getRotationMatrix2D((26, 26), P._ARROW_POINTS - angle, 1)
     img[y0:y1, x0:x1] = cv2.warpAffine(arrow, turn, arrow.shape[1::-1])
@@ -125,9 +129,9 @@ def _panel(speed, angle, hearts=False):
 
 
 @pytest.mark.parametrize("hearts", [False, True])
-@pytest.mark.parametrize("speed, angle", [(3, -60), (6, 0), (9, 35), (10, 80), (14, 28), (25, -20)])
-def test_wind_blows_the_way_the_arrow_points(speed, angle, hearts):
-    wx, wy = P.read_wind(_panel(speed, angle, hearts))
+@pytest.mark.parametrize("speed, angle, hue", [(3, -60, None), (6, 0, None), (9, 35, None), (10, 80, 150), (14, 28, 150), (25, -20, 8)])
+def test_wind_blows_the_way_the_arrow_points(speed, angle, hue, hearts):
+    wx, wy = P.read_wind(_panel(speed, angle, hearts, hue))
     assert np.hypot(wx, wy) == pytest.approx(speed - 0.5)
     assert np.degrees(np.arctan2(wy, wx)) == pytest.approx(angle, abs=2)
 
@@ -136,6 +140,9 @@ def test_no_arrow_is_calm_and_an_unreadable_panel_is_none():
     assert P.read_wind(np.zeros((572, 960, 3), np.uint8)) == (0.0, 0.0)
     img = _panel(8, 20)
     img[P._DIGITS_TOP:P._DIGITS_TOP + 9, 485:555] = 0
+    assert P.read_wind(img) is None
+    img = _panel(20, -60)
+    img[:, 555:608] = 0  # a speed without an arrow is not calm
     assert P.read_wind(img) is None
 
 
@@ -222,6 +229,31 @@ def test_other_aim_takes_over(bot, monkeypatch, why):
         at = T0 + darts.PHYSICS_PATIENCE_S + 1
     assert not bot.aim_by_physics(bounds, frame, at)
     assert bot.clicks == []
+
+
+def test_logged_wind_keeps_the_older_readers_terms():
+    row = darts._wind_columns((13.5 * np.cos(0.5), 13.5 * np.sin(0.5)))
+    assert row["wind_speed"] == 14 and row["wind_x"] < 0 and row["wind_y"] < 0
+    assert darts._wind_columns((0.0, 0.0)) == {"wind_speed": 0, "wind_angle_deg": None, "wind_x": 0.0, "wind_y": 0.0}
+
+
+def test_a_misread_wind_is_taken_from_the_flight(bot, monkeypatch, tmp_path):
+    true_wind = (9.0, -16.0)
+    swing = _swing(8)
+    angle = -30.0
+    xs, ys = P.fly(PLATFORM, angle, true_wind)
+    tips = [(float(x), float(y)) for x, y in zip(xs[10:100:7, 0], ys[10:100:7, 0])]
+    monkeypatch.setattr(P, "track_dart", lambda *a: tips)
+    aimed = darts.Aimed(PLATFORM, (0.0, 0.0), swing, P.Plan(T0, 5.0, angle, 324.0), T0)
+    bot._check_aim(aimed, _scene(0), tmp_path)
+    assert bot.flight_wind[1] == pytest.approx(true_wind, abs=1.0)  # hits 6 to 11
+    bot.makes = 8
+    bot.aim_by_physics(BOUNDS, _scene(0), T0)
+    assert bot.wind == bot.flight_wind[1]
+    bot.arm_samples.clear()
+    bot.makes = 12  # a new wind
+    bot.aim_by_physics(BOUNDS, _scene(0), T0)
+    assert bot.wind == (0.0, 0.0)
 
 
 def test_joins_a_running_game(bot):
