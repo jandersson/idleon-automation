@@ -1,8 +1,8 @@
 {
-  "generated_at": "2026-05-28T22:27:04",
-  "total_shots": 1790,
-  "total_makes": 650,
-  "make_rate": 0.363,
+  "generated_at": "2026-12-30T04:32:44",
+  "total_shots": 1797,
+  "total_makes": 657,
+  "make_rate": 0.366,
   "sessions": [
     {
       "started": "2026-05-01T16:44:53",
@@ -471,13 +471,6 @@
       "shots": 6,
       "makes": 2,
       "explore_shots": 0,
-      "explore_makes": 0
-    },
-    {
-      "started": "2026-05-28T22:26:40",
-      "shots": 3,
-      "makes": 0,
-      "explore_shots": 2,
       "explore_makes": 0
     },
     {
@@ -1137,6 +1130,13 @@
       "makes": 6,
       "explore_shots": 0,
       "explore_makes": 0
+    },
+    {
+      "started": "2026-12-30T04:31:10",
+      "shots": 10,
+      "makes": 7,
+      "explore_shots": 0,
+      "explore_makes": 0
     }
   ],
   "buckets": [
@@ -1296,11 +1296,11 @@
     {
       "hoop_x_bucket": 570,
       "hoop_y_bucket": 330,
-      "shots": 7,
+      "shots": 8,
       "makes": 2,
-      "mp_shots": 4,
+      "mp_shots": 5,
       "mp_makes": 2,
-      "last_session": "2026-06-20T19:47:50"
+      "last_session": "2026-12-30T04:31:10"
     },
     {
       "hoop_x_bucket": 570,
@@ -1350,11 +1350,11 @@
     {
       "hoop_x_bucket": 570,
       "hoop_y_bucket": 400,
-      "shots": 3,
-      "makes": 1,
-      "mp_shots": 3,
-      "mp_makes": 1,
-      "last_session": "2026-06-16T19:00:06"
+      "shots": 5,
+      "makes": 2,
+      "mp_shots": 5,
+      "mp_makes": 2,
+      "last_session": "2026-12-30T04:31:10"
     },
     {
       "hoop_x_bucket": 570,
@@ -1611,11 +1611,11 @@
     {
       "hoop_x_bucket": 600,
       "hoop_y_bucket": 330,
-      "shots": 20,
-      "makes": 7,
-      "mp_shots": 10,
-      "mp_makes": 3,
-      "last_session": "2026-06-20T18:09:28"
+      "shots": 21,
+      "makes": 8,
+      "mp_shots": 11,
+      "mp_makes": 4,
+      "last_session": "2026-12-30T04:31:10"
     },
     {
       "hoop_x_bucket": 600,
@@ -1656,11 +1656,11 @@
     {
       "hoop_x_bucket": 600,
       "hoop_y_bucket": 380,
-      "shots": 64,
-      "makes": 2,
-      "mp_shots": 1,
-      "mp_makes": 1,
-      "last_session": "2026-06-11T02:01:27"
+      "shots": 65,
+      "makes": 3,
+      "mp_shots": 2,
+      "mp_makes": 2,
+      "last_session": "2026-12-30T04:31:10"
     },
     {
       "hoop_x_bucket": 600,
@@ -1818,11 +1818,11 @@
     {
       "hoop_x_bucket": 620,
       "hoop_y_bucket": 300,
-      "shots": 2,
-      "makes": 0,
-      "mp_shots": 2,
-      "mp_makes": 0,
-      "last_session": "2026-06-18T19:07:42"
+      "shots": 3,
+      "makes": 1,
+      "mp_shots": 3,
+      "mp_makes": 1,
+      "last_session": "2026-12-30T04:31:10"
     },
     {
       "hoop_x_bucket": 620,
@@ -1845,11 +1845,11 @@
     {
       "hoop_x_bucket": 620,
       "hoop_y_bucket": 330,
-      "shots": 1,
+      "shots": 2,
       "makes": 1,
-      "mp_shots": 1,
+      "mp_shots": 2,
       "mp_makes": 1,
-      "last_session": "2026-06-17T03:52:36"
+      "last_session": "2026-12-30T04:31:10"
     },
     {
       "hoop_x_bucket": 620,
@@ -2781,11 +2781,11 @@
     {
       "hoop_x_bucket": 680,
       "hoop_y_bucket": 480,
-      "shots": 1,
-      "makes": 1,
-      "mp_shots": 0,
-      "mp_makes": 0,
-      "last_session": "2026-06-10T09:07:15"
+      "shots": 2,
+      "makes": 2,
+      "mp_shots": 1,
+      "mp_makes": 1,
+      "last_session": "2026-12-30T04:31:10"
     },
     {
       "hoop_x_bucket": 680,
@@ -2943,11 +2943,11 @@
     {
       "hoop_x_bucket": 690,
       "hoop_y_bucket": 520,
-      "shots": 4,
-      "makes": 2,
-      "mp_shots": 0,
-      "mp_makes": 0,
-      "last_session": "2026-06-10T09:20:21"
+      "shots": 5,
+      "makes": 3,
+      "mp_shots": 1,
+      "mp_makes": 1,
+      "last_session": "2026-12-30T04:31:10"
     },
     {
       "hoop_x_bucket": 690,
@@ -2970,9 +2970,9 @@
     {
       "hoop_x_bucket": 690,
       "hoop_y_bucket": 550,
-      "shots": 115,
+      "shots": 112,
       "makes": 1,
-      "mp_shots": 3,
+      "mp_shots": 0,
       "mp_makes": 0,
       "last_session": "2026-06-09T21:58:35"
     },
@@ -3168,11 +3168,11 @@
     {
       "hoop_x_bucket": 710,
       "hoop_y_bucket": 450,
-      "shots": 105,
-      "makes": 75,
-      "mp_shots": 55,
-      "mp_makes": 41,
-      "last_session": "2026-07-11T17:10:16"
+      "shots": 106,
+      "makes": 76,
+      "mp_shots": 56,
+      "mp_makes": 42,
+      "last_session": "2026-12-30T04:31:10"
     },
     {
       "hoop_x_bucket": 710,
@@ -4000,6 +4000,29 @@
       "score_increment": 1,
       "predicted_offset": -77,
       "code_commit": "65f9807a5ef5",
+      "predictor_kind": "make_prob"
+    },
+    {
+      "hoop_x": 575,
+      "hoop_y": 402,
+      "platform_y": 318,
+      "offset": -78,
+      "target_y": 324,
+      "clamped": 0,
+      "direction": "down",
+      "required_direction": "down",
+      "perturbation": -24,
+      "lives_diff": 222.96116638183594,
+      "ball_apex_y": 76,
+      "ball_x_at_rim_height": 548,
+      "ball_landing_x": 629,
+      "window_w": 960,
+      "window_h": 572,
+      "score_before_int": 1,
+      "score_after_int": 2,
+      "score_increment": 1,
+      "predicted_offset": -54,
+      "code_commit": "e7768c9ec1bb-dirty.87ff83f2",
       "predictor_kind": "make_prob"
     },
     {
@@ -6442,6 +6465,29 @@
     },
     {
       "hoop_x": 608,
+      "hoop_y": 382,
+      "platform_y": 351,
+      "offset": -44,
+      "target_y": 338,
+      "clamped": 0,
+      "direction": "down",
+      "required_direction": "down",
+      "perturbation": 0,
+      "lives_diff": null,
+      "ball_apex_y": 95,
+      "ball_x_at_rim_height": 593,
+      "ball_landing_x": 644,
+      "window_w": 960,
+      "window_h": 572,
+      "score_before_int": 6,
+      "score_after_int": 8,
+      "score_increment": 2,
+      "predicted_offset": -44,
+      "code_commit": "e7768c9ec1bb-dirty.87ff83f2",
+      "predictor_kind": "make_prob"
+    },
+    {
+      "hoop_x": 608,
       "hoop_y": 384,
       "platform_y": 317,
       "offset": -65,
@@ -6553,6 +6599,29 @@
       "score_increment": 1,
       "predicted_offset": -14,
       "code_commit": "c8d169f2349e-dirty",
+      "predictor_kind": "make_prob"
+    },
+    {
+      "hoop_x": 609,
+      "hoop_y": 335,
+      "platform_y": 503,
+      "offset": 168,
+      "target_y": 503,
+      "clamped": 0,
+      "direction": "up",
+      "required_direction": "up",
+      "perturbation": 0,
+      "lives_diff": 222.96116638183594,
+      "ball_apex_y": 173,
+      "ball_x_at_rim_height": 593,
+      "ball_landing_x": 708,
+      "window_w": 960,
+      "window_h": 572,
+      "score_before_int": 2,
+      "score_after_int": 3,
+      "score_increment": 1,
+      "predicted_offset": 168,
+      "code_commit": "e7768c9ec1bb-dirty.87ff83f2",
       "predictor_kind": "make_prob"
     },
     {
@@ -7450,6 +7519,29 @@
       "score_increment": 1,
       "predicted_offset": -75,
       "code_commit": "0b78912f4ad4",
+      "predictor_kind": "make_prob"
+    },
+    {
+      "hoop_x": 624,
+      "hoop_y": 300,
+      "platform_y": 484,
+      "offset": 185,
+      "target_y": 485,
+      "clamped": 0,
+      "direction": "up",
+      "required_direction": "up",
+      "perturbation": 0,
+      "lives_diff": null,
+      "ball_apex_y": 123,
+      "ball_x_at_rim_height": 595,
+      "ball_landing_x": 645,
+      "window_w": 960,
+      "window_h": 572,
+      "score_before_int": 8,
+      "score_after_int": 10,
+      "score_increment": 2,
+      "predicted_offset": 185,
+      "code_commit": "e7768c9ec1bb-dirty.87ff83f2",
       "predictor_kind": "make_prob"
     },
     {
@@ -12744,6 +12836,29 @@
     },
     {
       "hoop_x": 688,
+      "hoop_y": 483,
+      "platform_y": 456,
+      "offset": -30,
+      "target_y": 453,
+      "clamped": 0,
+      "direction": "up",
+      "required_direction": "up",
+      "perturbation": 0,
+      "lives_diff": null,
+      "ball_apex_y": 86,
+      "ball_x_at_rim_height": 658,
+      "ball_landing_x": 714,
+      "window_w": 960,
+      "window_h": 572,
+      "score_before_int": 3,
+      "score_after_int": null,
+      "score_increment": null,
+      "predicted_offset": -30,
+      "code_commit": "e7768c9ec1bb-dirty.87ff83f2",
+      "predictor_kind": "make_prob"
+    },
+    {
+      "hoop_x": 688,
       "hoop_y": 545,
       "platform_y": 495,
       "offset": -46,
@@ -13362,6 +13477,29 @@
       "predicted_offset": null,
       "code_commit": null,
       "predictor_kind": null
+    },
+    {
+      "hoop_x": 694,
+      "hoop_y": 529,
+      "platform_y": 479,
+      "offset": -46,
+      "target_y": 483,
+      "clamped": 0,
+      "direction": "down",
+      "required_direction": "down",
+      "perturbation": 0,
+      "lives_diff": null,
+      "ball_apex_y": 198,
+      "ball_x_at_rim_height": 657,
+      "ball_landing_x": 628,
+      "window_w": 960,
+      "window_h": 572,
+      "score_before_int": null,
+      "score_after_int": 6,
+      "score_increment": 2,
+      "predicted_offset": -46,
+      "code_commit": "e7768c9ec1bb-dirty.87ff83f2",
+      "predictor_kind": "make_prob"
     },
     {
       "hoop_x": 694,
@@ -15684,6 +15822,29 @@
       "score_increment": 1,
       "predicted_offset": -15,
       "code_commit": "d9eb404de6f4-dirty.87ff83f2",
+      "predictor_kind": "make_prob"
+    },
+    {
+      "hoop_x": 715,
+      "hoop_y": 450,
+      "platform_y": 423,
+      "offset": -15,
+      "target_y": 435,
+      "clamped": 0,
+      "direction": "up",
+      "required_direction": "up",
+      "perturbation": 0,
+      "lives_diff": null,
+      "ball_apex_y": 74,
+      "ball_x_at_rim_height": 700,
+      "ball_landing_x": 595,
+      "window_w": 960,
+      "window_h": 572,
+      "score_before_int": 0,
+      "score_after_int": null,
+      "score_increment": null,
+      "predicted_offset": -15,
+      "code_commit": "e7768c9ec1bb-dirty.87ff83f2",
       "predictor_kind": "make_prob"
     },
     {
@@ -18635,26 +18796,26 @@
     {
       "required_direction": "down",
       "region": "band",
-      "shots": 203,
-      "makes": 95
+      "shots": 205,
+      "makes": 97
     },
     {
       "required_direction": "down",
       "region": "low",
-      "shots": 72,
+      "shots": 69,
       "makes": 38
     },
     {
       "required_direction": "down",
       "region": "mid_far",
-      "shots": 77,
-      "makes": 29
+      "shots": 78,
+      "makes": 30
     },
     {
       "required_direction": "up",
       "region": "band",
-      "shots": 313,
-      "makes": 86
+      "shots": 318,
+      "makes": 88
     },
     {
       "required_direction": "up",
@@ -18665,8 +18826,8 @@
     {
       "required_direction": "up",
       "region": "mid_far",
-      "shots": 336,
-      "makes": 231
+      "shots": 338,
+      "makes": 233
     }
   ]
 }
