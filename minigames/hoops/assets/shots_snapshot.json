@@ -1,8 +1,8 @@
 {
-  "generated_at": "2026-12-30T05:10:15",
-  "total_shots": 1852,
-  "total_makes": 819,
-  "make_rate": 0.442,
+  "generated_at": "2026-12-30T05:20:22",
+  "total_shots": 1886,
+  "total_makes": 850,
+  "make_rate": 0.451,
   "sessions": [
     {
       "started": "2026-05-01T16:44:53",
@@ -1144,6 +1144,13 @@
       "makes": 52,
       "explore_shots": 0,
       "explore_makes": 0
+    },
+    {
+      "started": "2026-12-30T05:12:08",
+      "shots": 34,
+      "makes": 31,
+      "explore_shots": 0,
+      "explore_makes": 0
     }
   ],
   "buckets": [
@@ -1152,8 +1159,8 @@
       "hoop_y_bucket": 330,
       "shots": 1,
       "makes": 1,
-      "mp_shots": 0,
-      "mp_makes": 0,
+      "mp_shots": 1,
+      "mp_makes": 1,
       "last_session": "2026-12-30T04:49:52"
     },
     {
@@ -1161,7 +1168,7 @@
       "hoop_y_bucket": 370,
       "shots": 1,
       "makes": 0,
-      "mp_shots": 0,
+      "mp_shots": 1,
       "mp_makes": 0,
       "last_session": "2026-12-30T04:49:52"
     },
@@ -1179,8 +1186,8 @@
       "hoop_y_bucket": 360,
       "shots": 1,
       "makes": 1,
-      "mp_shots": 0,
-      "mp_makes": 0,
+      "mp_shots": 1,
+      "mp_makes": 1,
       "last_session": "2026-12-30T04:49:52"
     },
     {
@@ -1191,6 +1198,15 @@
       "mp_shots": 1,
       "mp_makes": 1,
       "last_session": "2026-06-16T19:00:06"
+    },
+    {
+      "hoop_x_bucket": 540,
+      "hoop_y_bucket": 330,
+      "shots": 1,
+      "makes": 1,
+      "mp_shots": 1,
+      "mp_makes": 1,
+      "last_session": "2026-12-30T05:12:08"
     },
     {
       "hoop_x_bucket": 540,
@@ -1212,10 +1228,19 @@
     },
     {
       "hoop_x_bucket": 550,
+      "hoop_y_bucket": 300,
+      "shots": 1,
+      "makes": 1,
+      "mp_shots": 1,
+      "mp_makes": 1,
+      "last_session": "2026-12-30T05:12:08"
+    },
+    {
+      "hoop_x_bucket": 550,
       "hoop_y_bucket": 320,
       "shots": 1,
       "makes": 0,
-      "mp_shots": 0,
+      "mp_shots": 1,
       "mp_makes": 0,
       "last_session": "2026-12-30T04:49:52"
     },
@@ -1242,27 +1267,27 @@
       "hoop_y_bucket": 360,
       "shots": 2,
       "makes": 2,
-      "mp_shots": 1,
-      "mp_makes": 1,
+      "mp_shots": 2,
+      "mp_makes": 2,
       "last_session": "2026-12-30T04:49:52"
     },
     {
       "hoop_x_bucket": 550,
       "hoop_y_bucket": 370,
-      "shots": 1,
-      "makes": 1,
-      "mp_shots": 1,
-      "mp_makes": 1,
-      "last_session": "2026-06-17T03:01:28"
-    },
-    {
-      "hoop_x_bucket": 550,
-      "hoop_y_bucket": 380,
       "shots": 2,
       "makes": 2,
       "mp_shots": 2,
       "mp_makes": 2,
-      "last_session": "2026-06-17T03:52:36"
+      "last_session": "2026-12-30T05:12:08"
+    },
+    {
+      "hoop_x_bucket": 550,
+      "hoop_y_bucket": 380,
+      "shots": 3,
+      "makes": 3,
+      "mp_shots": 3,
+      "mp_makes": 3,
+      "last_session": "2026-12-30T05:12:08"
     },
     {
       "hoop_x_bucket": 550,
@@ -1347,6 +1372,15 @@
     },
     {
       "hoop_x_bucket": 570,
+      "hoop_y_bucket": 340,
+      "shots": 1,
+      "makes": 1,
+      "mp_shots": 1,
+      "mp_makes": 1,
+      "last_session": "2026-12-30T05:12:08"
+    },
+    {
+      "hoop_x_bucket": 570,
       "hoop_y_bucket": 350,
       "shots": 22,
       "makes": 3,
@@ -1377,8 +1411,8 @@
       "hoop_y_bucket": 380,
       "shots": 4,
       "makes": 3,
-      "mp_shots": 3,
-      "mp_makes": 2,
+      "mp_shots": 4,
+      "mp_makes": 3,
       "last_session": "2026-12-30T04:49:52"
     },
     {
@@ -1440,8 +1474,8 @@
       "hoop_y_bucket": 330,
       "shots": 2,
       "makes": 2,
-      "mp_shots": 1,
-      "mp_makes": 1,
+      "mp_shots": 2,
+      "mp_makes": 2,
       "last_session": "2026-12-30T04:49:52"
     },
     {
@@ -1564,11 +1598,11 @@
     {
       "hoop_x_bucket": 590,
       "hoop_y_bucket": 350,
-      "shots": 10,
-      "makes": 6,
-      "mp_shots": 6,
-      "mp_makes": 5,
-      "last_session": "2026-06-17T06:12:26"
+      "shots": 11,
+      "makes": 7,
+      "mp_shots": 7,
+      "mp_makes": 6,
+      "last_session": "2026-12-30T05:12:08"
     },
     {
       "hoop_x_bucket": 590,
@@ -1645,11 +1679,11 @@
     {
       "hoop_x_bucket": 600,
       "hoop_y_bucket": 320,
-      "shots": 7,
-      "makes": 6,
-      "mp_shots": 3,
-      "mp_makes": 2,
-      "last_session": "2026-12-30T04:49:52"
+      "shots": 8,
+      "makes": 7,
+      "mp_shots": 7,
+      "mp_makes": 6,
+      "last_session": "2026-12-30T05:12:08"
     },
     {
       "hoop_x_bucket": 600,
@@ -1701,8 +1735,8 @@
       "hoop_y_bucket": 380,
       "shots": 66,
       "makes": 4,
-      "mp_shots": 2,
-      "mp_makes": 2,
+      "mp_shots": 3,
+      "mp_makes": 3,
       "last_session": "2026-12-30T04:49:52"
     },
     {
@@ -1746,8 +1780,8 @@
       "hoop_y_bucket": 460,
       "shots": 1,
       "makes": 1,
-      "mp_shots": 0,
-      "mp_makes": 0,
+      "mp_shots": 1,
+      "mp_makes": 1,
       "last_session": "2026-12-30T04:49:52"
     },
     {
@@ -1755,8 +1789,8 @@
       "hoop_y_bucket": 260,
       "shots": 1,
       "makes": 1,
-      "mp_shots": 0,
-      "mp_makes": 0,
+      "mp_shots": 1,
+      "mp_makes": 1,
       "last_session": "2026-12-30T04:49:52"
     },
     {
@@ -1764,8 +1798,8 @@
       "hoop_y_bucket": 300,
       "shots": 5,
       "makes": 5,
-      "mp_shots": 4,
-      "mp_makes": 4,
+      "mp_shots": 5,
+      "mp_makes": 5,
       "last_session": "2026-12-30T04:49:52"
     },
     {
@@ -1816,19 +1850,19 @@
     {
       "hoop_x_bucket": 610,
       "hoop_y_bucket": 360,
-      "shots": 2,
-      "makes": 2,
-      "mp_shots": 2,
-      "mp_makes": 2,
-      "last_session": "2026-06-17T03:52:36"
+      "shots": 3,
+      "makes": 3,
+      "mp_shots": 3,
+      "mp_makes": 3,
+      "last_session": "2026-12-30T05:12:08"
     },
     {
       "hoop_x_bucket": 610,
       "hoop_y_bucket": 370,
       "shots": 48,
       "makes": 5,
-      "mp_shots": 11,
-      "mp_makes": 4,
+      "mp_shots": 12,
+      "mp_makes": 5,
       "last_session": "2026-12-30T04:49:52"
     },
     {
@@ -1852,11 +1886,11 @@
     {
       "hoop_x_bucket": 610,
       "hoop_y_bucket": 400,
-      "shots": 7,
-      "makes": 5,
-      "mp_shots": 3,
-      "mp_makes": 3,
-      "last_session": "2026-12-30T04:49:52"
+      "shots": 8,
+      "makes": 6,
+      "mp_shots": 5,
+      "mp_makes": 5,
+      "last_session": "2026-12-30T05:12:08"
     },
     {
       "hoop_x_bucket": 610,
@@ -1890,8 +1924,8 @@
       "hoop_y_bucket": 310,
       "shots": 3,
       "makes": 3,
-      "mp_shots": 1,
-      "mp_makes": 1,
+      "mp_shots": 2,
+      "mp_makes": 2,
       "last_session": "2026-12-30T04:49:52"
     },
     {
@@ -1944,8 +1978,8 @@
       "hoop_y_bucket": 370,
       "shots": 4,
       "makes": 4,
-      "mp_shots": 3,
-      "mp_makes": 3,
+      "mp_shots": 4,
+      "mp_makes": 4,
       "last_session": "2026-12-30T04:49:52"
     },
     {
@@ -1960,20 +1994,20 @@
     {
       "hoop_x_bucket": 620,
       "hoop_y_bucket": 390,
-      "shots": 6,
-      "makes": 3,
-      "mp_shots": 3,
-      "mp_makes": 3,
-      "last_session": "2026-06-20T17:55:17"
+      "shots": 7,
+      "makes": 4,
+      "mp_shots": 4,
+      "mp_makes": 4,
+      "last_session": "2026-12-30T05:12:08"
     },
     {
       "hoop_x_bucket": 620,
       "hoop_y_bucket": 400,
-      "shots": 10,
-      "makes": 4,
-      "mp_shots": 4,
-      "mp_makes": 3,
-      "last_session": "2026-12-30T04:49:52"
+      "shots": 12,
+      "makes": 6,
+      "mp_shots": 7,
+      "mp_makes": 5,
+      "last_session": "2026-12-30T05:12:08"
     },
     {
       "hoop_x_bucket": 620,
@@ -1989,8 +2023,8 @@
       "hoop_y_bucket": 510,
       "shots": 1,
       "makes": 1,
-      "mp_shots": 0,
-      "mp_makes": 0,
+      "mp_shots": 1,
+      "mp_makes": 1,
       "last_session": "2026-12-30T04:49:52"
     },
     {
@@ -2034,8 +2068,8 @@
       "hoop_y_bucket": 330,
       "shots": 3,
       "makes": 3,
-      "mp_shots": 0,
-      "mp_makes": 0,
+      "mp_shots": 1,
+      "mp_makes": 1,
       "last_session": "2026-12-30T04:49:52"
     },
     {
@@ -2050,19 +2084,19 @@
     {
       "hoop_x_bucket": 630,
       "hoop_y_bucket": 350,
-      "shots": 1,
-      "makes": 1,
-      "mp_shots": 1,
-      "mp_makes": 1,
-      "last_session": "2026-06-15T15:05:10"
+      "shots": 2,
+      "makes": 2,
+      "mp_shots": 2,
+      "mp_makes": 2,
+      "last_session": "2026-12-30T05:12:08"
     },
     {
       "hoop_x_bucket": 630,
       "hoop_y_bucket": 360,
       "shots": 6,
       "makes": 5,
-      "mp_shots": 3,
-      "mp_makes": 2,
+      "mp_shots": 4,
+      "mp_makes": 3,
       "last_session": "2026-12-30T04:49:52"
     },
     {
@@ -2070,8 +2104,8 @@
       "hoop_y_bucket": 370,
       "shots": 10,
       "makes": 7,
-      "mp_shots": 6,
-      "mp_makes": 3,
+      "mp_shots": 7,
+      "mp_makes": 4,
       "last_session": "2026-12-30T04:49:52"
     },
     {
@@ -2142,8 +2176,8 @@
       "hoop_y_bucket": 270,
       "shots": 1,
       "makes": 1,
-      "mp_shots": 0,
-      "mp_makes": 0,
+      "mp_shots": 1,
+      "mp_makes": 1,
       "last_session": "2026-12-30T04:49:52"
     },
     {
@@ -2151,8 +2185,8 @@
       "hoop_y_bucket": 290,
       "shots": 1,
       "makes": 1,
-      "mp_shots": 0,
-      "mp_makes": 0,
+      "mp_shots": 1,
+      "mp_makes": 1,
       "last_session": "2026-12-30T04:49:52"
     },
     {
@@ -2160,8 +2194,8 @@
       "hoop_y_bucket": 300,
       "shots": 7,
       "makes": 6,
-      "mp_shots": 3,
-      "mp_makes": 2,
+      "mp_shots": 5,
+      "mp_makes": 4,
       "last_session": "2026-12-30T04:49:52"
     },
     {
@@ -2214,8 +2248,8 @@
       "hoop_y_bucket": 360,
       "shots": 9,
       "makes": 9,
-      "mp_shots": 5,
-      "mp_makes": 5,
+      "mp_shots": 6,
+      "mp_makes": 6,
       "last_session": "2026-12-30T04:49:52"
     },
     {
@@ -2268,9 +2302,18 @@
       "hoop_y_bucket": 450,
       "shots": 1,
       "makes": 1,
-      "mp_shots": 0,
-      "mp_makes": 0,
+      "mp_shots": 1,
+      "mp_makes": 1,
       "last_session": "2026-12-30T04:49:52"
+    },
+    {
+      "hoop_x_bucket": 640,
+      "hoop_y_bucket": 460,
+      "shots": 1,
+      "makes": 1,
+      "mp_shots": 1,
+      "mp_makes": 1,
+      "last_session": "2026-12-30T05:12:08"
     },
     {
       "hoop_x_bucket": 640,
@@ -2295,8 +2338,8 @@
       "hoop_y_bucket": 310,
       "shots": 5,
       "makes": 4,
-      "mp_shots": 4,
-      "mp_makes": 3,
+      "mp_shots": 5,
+      "mp_makes": 4,
       "last_session": "2026-12-30T04:49:52"
     },
     {
@@ -2329,11 +2372,11 @@
     {
       "hoop_x_bucket": 650,
       "hoop_y_bucket": 350,
-      "shots": 4,
-      "makes": 2,
-      "mp_shots": 0,
-      "mp_makes": 0,
-      "last_session": "2026-06-10T09:07:15"
+      "shots": 5,
+      "makes": 3,
+      "mp_shots": 1,
+      "mp_makes": 1,
+      "last_session": "2026-12-30T05:12:08"
     },
     {
       "hoop_x_bucket": 650,
@@ -2347,11 +2390,11 @@
     {
       "hoop_x_bucket": 650,
       "hoop_y_bucket": 370,
-      "shots": 1,
-      "makes": 1,
-      "mp_shots": 1,
-      "mp_makes": 1,
-      "last_session": "2026-06-15T15:05:10"
+      "shots": 2,
+      "makes": 2,
+      "mp_shots": 2,
+      "mp_makes": 2,
+      "last_session": "2026-12-30T05:12:08"
     },
     {
       "hoop_x_bucket": 650,
@@ -2400,6 +2443,24 @@
     },
     {
       "hoop_x_bucket": 650,
+      "hoop_y_bucket": 440,
+      "shots": 1,
+      "makes": 1,
+      "mp_shots": 1,
+      "mp_makes": 1,
+      "last_session": "2026-12-30T05:12:08"
+    },
+    {
+      "hoop_x_bucket": 650,
+      "hoop_y_bucket": 470,
+      "shots": 1,
+      "makes": 1,
+      "mp_shots": 1,
+      "mp_makes": 1,
+      "last_session": "2026-12-30T05:12:08"
+    },
+    {
+      "hoop_x_bucket": 650,
       "hoop_y_bucket": 520,
       "shots": 1,
       "makes": 1,
@@ -2424,6 +2485,15 @@
       "mp_shots": 2,
       "mp_makes": 0,
       "last_session": "2026-06-20T18:16:21"
+    },
+    {
+      "hoop_x_bucket": 660,
+      "hoop_y_bucket": 250,
+      "shots": 1,
+      "makes": 1,
+      "mp_shots": 1,
+      "mp_makes": 1,
+      "last_session": "2026-12-30T05:12:08"
     },
     {
       "hoop_x_bucket": 660,
@@ -2455,11 +2525,11 @@
     {
       "hoop_x_bucket": 660,
       "hoop_y_bucket": 330,
-      "shots": 2,
-      "makes": 2,
-      "mp_shots": 1,
-      "mp_makes": 1,
-      "last_session": "2026-06-17T03:01:28"
+      "shots": 3,
+      "makes": 3,
+      "mp_shots": 2,
+      "mp_makes": 2,
+      "last_session": "2026-12-30T05:12:08"
     },
     {
       "hoop_x_bucket": 660,
@@ -2493,8 +2563,8 @@
       "hoop_y_bucket": 370,
       "shots": 3,
       "makes": 3,
-      "mp_shots": 2,
-      "mp_makes": 2,
+      "mp_shots": 3,
+      "mp_makes": 3,
       "last_session": "2026-12-30T04:49:52"
     },
     {
@@ -2502,8 +2572,8 @@
       "hoop_y_bucket": 380,
       "shots": 5,
       "makes": 5,
-      "mp_shots": 2,
-      "mp_makes": 2,
+      "mp_shots": 3,
+      "mp_makes": 3,
       "last_session": "2026-12-30T04:49:52"
     },
     {
@@ -2518,11 +2588,11 @@
     {
       "hoop_x_bucket": 660,
       "hoop_y_bucket": 410,
-      "shots": 9,
-      "makes": 4,
-      "mp_shots": 6,
-      "mp_makes": 3,
-      "last_session": "2026-06-18T17:12:47"
+      "shots": 10,
+      "makes": 5,
+      "mp_shots": 7,
+      "mp_makes": 4,
+      "last_session": "2026-12-30T05:12:08"
     },
     {
       "hoop_x_bucket": 660,
@@ -2536,11 +2606,11 @@
     {
       "hoop_x_bucket": 660,
       "hoop_y_bucket": 440,
-      "shots": 1,
-      "makes": 1,
-      "mp_shots": 0,
-      "mp_makes": 0,
-      "last_session": "2026-06-09T20:26:04"
+      "shots": 2,
+      "makes": 2,
+      "mp_shots": 1,
+      "mp_makes": 1,
+      "last_session": "2026-12-30T05:12:08"
     },
     {
       "hoop_x_bucket": 660,
@@ -2592,8 +2662,8 @@
       "hoop_y_bucket": 500,
       "shots": 1,
       "makes": 1,
-      "mp_shots": 0,
-      "mp_makes": 0,
+      "mp_shots": 1,
+      "mp_makes": 1,
       "last_session": "2026-12-30T04:49:52"
     },
     {
@@ -2610,8 +2680,8 @@
       "hoop_y_bucket": 520,
       "shots": 2,
       "makes": 2,
-      "mp_shots": 1,
-      "mp_makes": 1,
+      "mp_shots": 2,
+      "mp_makes": 2,
       "last_session": "2026-12-30T04:49:52"
     },
     {
@@ -2633,12 +2703,21 @@
       "last_session": "2026-06-17T23:54:57"
     },
     {
+      "hoop_x_bucket": 660,
+      "hoop_y_bucket": 550,
+      "shots": 1,
+      "makes": 1,
+      "mp_shots": 1,
+      "mp_makes": 1,
+      "last_session": "2026-12-30T05:12:08"
+    },
+    {
       "hoop_x_bucket": 670,
       "hoop_y_bucket": 300,
       "shots": 1,
       "makes": 1,
-      "mp_shots": 0,
-      "mp_makes": 0,
+      "mp_shots": 1,
+      "mp_makes": 1,
       "last_session": "2026-12-30T04:49:52"
     },
     {
@@ -2653,20 +2732,20 @@
     {
       "hoop_x_bucket": 670,
       "hoop_y_bucket": 370,
-      "shots": 2,
-      "makes": 1,
-      "mp_shots": 2,
-      "mp_makes": 1,
-      "last_session": "2026-06-15T22:15:55"
+      "shots": 3,
+      "makes": 2,
+      "mp_shots": 3,
+      "mp_makes": 2,
+      "last_session": "2026-12-30T05:12:08"
     },
     {
       "hoop_x_bucket": 670,
       "hoop_y_bucket": 390,
-      "shots": 2,
-      "makes": 2,
-      "mp_shots": 0,
-      "mp_makes": 0,
-      "last_session": "2026-12-30T04:49:52"
+      "shots": 3,
+      "makes": 3,
+      "mp_shots": 2,
+      "mp_makes": 2,
+      "last_session": "2026-12-30T05:12:08"
     },
     {
       "hoop_x_bucket": 670,
@@ -2709,8 +2788,8 @@
       "hoop_y_bucket": 440,
       "shots": 5,
       "makes": 2,
-      "mp_shots": 1,
-      "mp_makes": 0,
+      "mp_shots": 2,
+      "mp_makes": 1,
       "last_session": "2026-12-30T04:49:52"
     },
     {
@@ -2804,6 +2883,15 @@
       "last_session": "2026-06-26T00:31:28"
     },
     {
+      "hoop_x_bucket": 670,
+      "hoop_y_bucket": 560,
+      "shots": 1,
+      "makes": 1,
+      "mp_shots": 1,
+      "mp_makes": 1,
+      "last_session": "2026-12-30T05:12:08"
+    },
+    {
       "hoop_x_bucket": 680,
       "hoop_y_bucket": 330,
       "shots": 1,
@@ -2817,8 +2905,8 @@
       "hoop_y_bucket": 340,
       "shots": 2,
       "makes": 1,
-      "mp_shots": 1,
-      "mp_makes": 0,
+      "mp_shots": 2,
+      "mp_makes": 1,
       "last_session": "2026-12-30T04:49:52"
     },
     {
@@ -2880,8 +2968,8 @@
       "hoop_y_bucket": 450,
       "shots": 3,
       "makes": 3,
-      "mp_shots": 2,
-      "mp_makes": 2,
+      "mp_shots": 3,
+      "mp_makes": 3,
       "last_session": "2026-12-30T04:49:52"
     },
     {
@@ -2961,9 +3049,18 @@
       "hoop_y_bucket": 330,
       "shots": 1,
       "makes": 1,
-      "mp_shots": 0,
-      "mp_makes": 0,
+      "mp_shots": 1,
+      "mp_makes": 1,
       "last_session": "2026-12-30T04:49:52"
+    },
+    {
+      "hoop_x_bucket": 690,
+      "hoop_y_bucket": 390,
+      "shots": 1,
+      "makes": 0,
+      "mp_shots": 1,
+      "mp_makes": 0,
+      "last_session": "2026-12-30T05:12:08"
     },
     {
       "hoop_x_bucket": 690,
@@ -2988,8 +3085,8 @@
       "hoop_y_bucket": 420,
       "shots": 3,
       "makes": 3,
-      "mp_shots": 2,
-      "mp_makes": 2,
+      "mp_shots": 3,
+      "mp_makes": 3,
       "last_session": "2026-12-30T04:49:52"
     },
     {
@@ -3006,8 +3103,8 @@
       "hoop_y_bucket": 440,
       "shots": 5,
       "makes": 3,
-      "mp_shots": 2,
-      "mp_makes": 0,
+      "mp_shots": 3,
+      "mp_makes": 1,
       "last_session": "2026-12-30T04:49:52"
     },
     {
@@ -3040,11 +3137,11 @@
     {
       "hoop_x_bucket": 690,
       "hoop_y_bucket": 490,
-      "shots": 10,
+      "shots": 11,
       "makes": 5,
-      "mp_shots": 9,
+      "mp_shots": 10,
       "mp_makes": 4,
-      "last_session": "2026-06-17T20:33:19"
+      "last_session": "2026-12-30T05:12:08"
     },
     {
       "hoop_x_bucket": 690,
@@ -3105,8 +3202,8 @@
       "hoop_y_bucket": 300,
       "shots": 1,
       "makes": 1,
-      "mp_shots": 0,
-      "mp_makes": 0,
+      "mp_shots": 1,
+      "mp_makes": 1,
       "last_session": "2026-12-30T04:49:52"
     },
     {
@@ -3114,8 +3211,8 @@
       "hoop_y_bucket": 360,
       "shots": 1,
       "makes": 1,
-      "mp_shots": 0,
-      "mp_makes": 0,
+      "mp_shots": 1,
+      "mp_makes": 1,
       "last_session": "2026-12-30T04:49:52"
     },
     {
@@ -3258,9 +3355,18 @@
       "hoop_y_bucket": 540,
       "shots": 8,
       "makes": 4,
+      "mp_shots": 2,
+      "mp_makes": 2,
+      "last_session": "2026-12-30T04:49:52"
+    },
+    {
+      "hoop_x_bucket": 700,
+      "hoop_y_bucket": 550,
+      "shots": 1,
+      "makes": 1,
       "mp_shots": 1,
       "mp_makes": 1,
-      "last_session": "2026-12-30T04:49:52"
+      "last_session": "2026-12-30T05:12:08"
     },
     {
       "hoop_x_bucket": 710,
@@ -3355,11 +3461,11 @@
     {
       "hoop_x_bucket": 710,
       "hoop_y_bucket": 510,
-      "shots": 5,
-      "makes": 3,
-      "mp_shots": 5,
-      "mp_makes": 3,
-      "last_session": "2026-06-17T22:46:33"
+      "shots": 6,
+      "makes": 4,
+      "mp_shots": 6,
+      "mp_makes": 4,
+      "last_session": "2026-12-30T05:12:08"
     },
     {
       "hoop_x_bucket": 710,
@@ -3474,8 +3580,8 @@
       "hoop_y_bucket": 490,
       "shots": 3,
       "makes": 3,
-      "mp_shots": 2,
-      "mp_makes": 2,
+      "mp_shots": 3,
+      "mp_makes": 3,
       "last_session": "2026-12-30T04:49:52"
     },
     {
@@ -3492,8 +3598,8 @@
       "hoop_y_bucket": 510,
       "shots": 4,
       "makes": 4,
-      "mp_shots": 2,
-      "mp_makes": 2,
+      "mp_shots": 3,
+      "mp_makes": 3,
       "last_session": "2026-12-30T04:49:52"
     },
     {
@@ -3571,11 +3677,11 @@
     {
       "hoop_x_bucket": 730,
       "hoop_y_bucket": 450,
-      "shots": 3,
-      "makes": 2,
-      "mp_shots": 3,
-      "mp_makes": 2,
-      "last_session": "2026-06-18T16:50:32"
+      "shots": 4,
+      "makes": 3,
+      "mp_shots": 4,
+      "mp_makes": 3,
+      "last_session": "2026-12-30T05:12:08"
     },
     {
       "hoop_x_bucket": 730,
@@ -3607,11 +3713,11 @@
     {
       "hoop_x_bucket": 730,
       "hoop_y_bucket": 490,
-      "shots": 3,
-      "makes": 2,
-      "mp_shots": 1,
-      "mp_makes": 1,
-      "last_session": "2026-06-15T22:15:55"
+      "shots": 4,
+      "makes": 3,
+      "mp_shots": 2,
+      "mp_makes": 2,
+      "last_session": "2026-12-30T05:12:08"
     },
     {
       "hoop_x_bucket": 730,
@@ -3636,8 +3742,8 @@
       "hoop_y_bucket": 520,
       "shots": 4,
       "makes": 4,
-      "mp_shots": 2,
-      "mp_makes": 2,
+      "mp_shots": 3,
+      "mp_makes": 3,
       "last_session": "2026-12-30T04:49:52"
     },
     {
@@ -3663,8 +3769,8 @@
       "hoop_y_bucket": 460,
       "shots": 1,
       "makes": 1,
-      "mp_shots": 0,
-      "mp_makes": 0,
+      "mp_shots": 1,
+      "mp_makes": 1,
       "last_session": "2026-12-30T04:49:52"
     },
     {
@@ -3672,8 +3778,8 @@
       "hoop_y_bucket": 480,
       "shots": 5,
       "makes": 1,
-      "mp_shots": 4,
-      "mp_makes": 0,
+      "mp_shots": 5,
+      "mp_makes": 1,
       "last_session": "2026-12-30T04:49:52"
     },
     {
@@ -3684,6 +3790,15 @@
       "mp_shots": 2,
       "mp_makes": 0,
       "last_session": "2026-06-10T19:45:50"
+    },
+    {
+      "hoop_x_bucket": 740,
+      "hoop_y_bucket": 500,
+      "shots": 1,
+      "makes": 1,
+      "mp_shots": 1,
+      "mp_makes": 1,
+      "last_session": "2026-12-30T05:12:08"
     },
     {
       "hoop_x_bucket": 740,
@@ -3699,8 +3814,8 @@
       "hoop_y_bucket": 540,
       "shots": 3,
       "makes": 2,
-      "mp_shots": 1,
-      "mp_makes": 0,
+      "mp_shots": 3,
+      "mp_makes": 2,
       "last_session": "2026-12-30T04:49:52"
     },
     {
@@ -3717,9 +3832,18 @@
       "hoop_y_bucket": 470,
       "shots": 1,
       "makes": 1,
-      "mp_shots": 0,
-      "mp_makes": 0,
+      "mp_shots": 1,
+      "mp_makes": 1,
       "last_session": "2026-12-30T04:49:52"
+    },
+    {
+      "hoop_x_bucket": 760,
+      "hoop_y_bucket": 430,
+      "shots": 1,
+      "makes": 0,
+      "mp_shots": 1,
+      "mp_makes": 0,
+      "last_session": "2026-12-30T05:12:08"
     },
     {
       "hoop_x_bucket": 760,
@@ -3744,8 +3868,8 @@
       "hoop_y_bucket": 470,
       "shots": 1,
       "makes": 1,
-      "mp_shots": 0,
-      "mp_makes": 0,
+      "mp_shots": 1,
+      "mp_makes": 1,
       "last_session": "2026-12-30T04:49:52"
     },
     {
@@ -3771,8 +3895,8 @@
       "hoop_y_bucket": 530,
       "shots": 2,
       "makes": 2,
-      "mp_shots": 1,
-      "mp_makes": 1,
+      "mp_shots": 2,
+      "mp_makes": 2,
       "last_session": "2026-12-30T04:49:52"
     },
     {
@@ -3942,6 +4066,29 @@
       "predictor_kind": "make_prob"
     },
     {
+      "hoop_x": 541,
+      "hoop_y": 330,
+      "platform_y": 466,
+      "offset": 136,
+      "target_y": 466,
+      "clamped": 0,
+      "direction": "down",
+      "required_direction": "down",
+      "perturbation": 0,
+      "lives_diff": null,
+      "ball_apex_y": 195,
+      "ball_x_at_rim_height": 220,
+      "ball_landing_x": 221,
+      "window_w": 960,
+      "window_h": 572,
+      "score_before_int": 2,
+      "score_after_int": 31,
+      "score_increment": 2,
+      "predicted_offset": 136,
+      "code_commit": "8b234e094ec6-dirty.87ff83f2",
+      "predictor_kind": "physics"
+    },
+    {
       "hoop_x": 544,
       "hoop_y": 388,
       "platform_y": 328,
@@ -4011,6 +4158,29 @@
       "predictor_kind": "make_prob"
     },
     {
+      "hoop_x": 553,
+      "hoop_y": 308,
+      "platform_y": 469,
+      "offset": 161,
+      "target_y": 469,
+      "clamped": 0,
+      "direction": "up",
+      "required_direction": "up",
+      "perturbation": 0,
+      "lives_diff": null,
+      "ball_apex_y": 131,
+      "ball_x_at_rim_height": 589,
+      "ball_landing_x": 684,
+      "window_w": 960,
+      "window_h": 572,
+      "score_before_int": 17,
+      "score_after_int": 18,
+      "score_increment": 1,
+      "predicted_offset": 161,
+      "code_commit": "8b234e094ec6-dirty.87ff83f2",
+      "predictor_kind": "physics"
+    },
+    {
       "hoop_x": 555,
       "hoop_y": 359,
       "platform_y": 433,
@@ -4054,6 +4224,29 @@
       "score_increment": -69,
       "predicted_offset": 55,
       "code_commit": "61bbbdb08f2f-dirty.87ff83f2",
+      "predictor_kind": "physics"
+    },
+    {
+      "hoop_x": 555,
+      "hoop_y": 371,
+      "platform_y": 501,
+      "offset": 130,
+      "target_y": 501,
+      "clamped": 0,
+      "direction": "up",
+      "required_direction": "up",
+      "perturbation": 0,
+      "lives_diff": null,
+      "ball_apex_y": 173,
+      "ball_x_at_rim_height": 223,
+      "ball_landing_x": 699,
+      "window_w": 960,
+      "window_h": 572,
+      "score_before_int": 33,
+      "score_after_int": null,
+      "score_increment": null,
+      "predicted_offset": 130,
+      "code_commit": "8b234e094ec6-dirty.87ff83f2",
       "predictor_kind": "physics"
     },
     {
@@ -4147,6 +4340,29 @@
       "predicted_offset": -67,
       "code_commit": "65f9807a5ef5",
       "predictor_kind": "make_prob"
+    },
+    {
+      "hoop_x": 559,
+      "hoop_y": 388,
+      "platform_y": 470,
+      "offset": 82,
+      "target_y": 470,
+      "clamped": 0,
+      "direction": "up",
+      "required_direction": "up",
+      "perturbation": 0,
+      "lives_diff": null,
+      "ball_apex_y": 132,
+      "ball_x_at_rim_height": 223,
+      "ball_landing_x": 203,
+      "window_w": 960,
+      "window_h": 572,
+      "score_before_int": 21,
+      "score_after_int": 22,
+      "score_increment": 1,
+      "predicted_offset": 82,
+      "code_commit": "8b234e094ec6-dirty.87ff83f2",
+      "predictor_kind": "physics"
     },
     {
       "hoop_x": 564,
@@ -4584,6 +4800,29 @@
       "predicted_offset": -76,
       "code_commit": "d81cbfa1e435",
       "predictor_kind": "make_prob"
+    },
+    {
+      "hoop_x": 578,
+      "hoop_y": 349,
+      "platform_y": 384,
+      "offset": 35,
+      "target_y": 384,
+      "clamped": 0,
+      "direction": "down",
+      "required_direction": "down",
+      "perturbation": 0,
+      "lives_diff": null,
+      "ball_apex_y": 125,
+      "ball_x_at_rim_height": 552,
+      "ball_landing_x": 628,
+      "window_w": 960,
+      "window_h": 572,
+      "score_before_int": 0,
+      "score_after_int": 2,
+      "score_increment": 2,
+      "predicted_offset": 35,
+      "code_commit": "8b234e094ec6-dirty.87ff83f2",
+      "predictor_kind": "physics"
     },
     {
       "hoop_x": 578,
@@ -6519,6 +6758,29 @@
     },
     {
       "hoop_x": 598,
+      "hoop_y": 359,
+      "platform_y": 394,
+      "offset": 35,
+      "target_y": 394,
+      "clamped": 0,
+      "direction": "up",
+      "required_direction": "up",
+      "perturbation": 0,
+      "lives_diff": null,
+      "ball_apex_y": 61,
+      "ball_x_at_rim_height": 223,
+      "ball_landing_x": 604,
+      "window_w": 960,
+      "window_h": 572,
+      "score_before_int": null,
+      "score_after_int": 2,
+      "score_increment": -21,
+      "predicted_offset": 35,
+      "code_commit": "8b234e094ec6-dirty.87ff83f2",
+      "predictor_kind": "physics"
+    },
+    {
+      "hoop_x": 598,
       "hoop_y": 394,
       "platform_y": 346,
       "offset": -57,
@@ -7255,6 +7517,29 @@
     },
     {
       "hoop_x": 608,
+      "hoop_y": 324,
+      "platform_y": 313,
+      "offset": -11,
+      "target_y": 313,
+      "clamped": 0,
+      "direction": "down",
+      "required_direction": "down",
+      "perturbation": 0,
+      "lives_diff": null,
+      "ball_apex_y": 57,
+      "ball_x_at_rim_height": 583,
+      "ball_landing_x": 650,
+      "window_w": 960,
+      "window_h": 572,
+      "score_before_int": 2,
+      "score_after_int": null,
+      "score_increment": null,
+      "predicted_offset": -11,
+      "code_commit": "8b234e094ec6-dirty.87ff83f2",
+      "predictor_kind": "physics"
+    },
+    {
+      "hoop_x": 608,
       "hoop_y": 382,
       "platform_y": 351,
       "offset": -44,
@@ -7643,6 +7928,29 @@
       "predicted_offset": -92,
       "code_commit": "65f9807a5ef5",
       "predictor_kind": "make_prob"
+    },
+    {
+      "hoop_x": 611,
+      "hoop_y": 401,
+      "platform_y": 460,
+      "offset": 59,
+      "target_y": 460,
+      "clamped": 0,
+      "direction": "up",
+      "required_direction": "up",
+      "perturbation": 0,
+      "lives_diff": null,
+      "ball_apex_y": 121,
+      "ball_x_at_rim_height": 222,
+      "ball_landing_x": 698,
+      "window_w": 960,
+      "window_h": 572,
+      "score_before_int": null,
+      "score_after_int": 36,
+      "score_increment": 2,
+      "predicted_offset": 59,
+      "code_commit": "8b234e094ec6-dirty.87ff83f2",
+      "predictor_kind": "physics"
     },
     {
       "hoop_x": 611,
@@ -8106,6 +8414,29 @@
     },
     {
       "hoop_x": 617,
+      "hoop_y": 366,
+      "platform_y": 508,
+      "offset": 142,
+      "target_y": 508,
+      "clamped": 0,
+      "direction": "down",
+      "required_direction": "down",
+      "perturbation": 0,
+      "lives_diff": null,
+      "ball_apex_y": 204,
+      "ball_x_at_rim_height": 223,
+      "ball_landing_x": 221,
+      "window_w": 960,
+      "window_h": 572,
+      "score_before_int": 31,
+      "score_after_int": 3,
+      "score_increment": -28,
+      "predicted_offset": 142,
+      "code_commit": "8b234e094ec6-dirty.87ff83f2",
+      "predictor_kind": "physics"
+    },
+    {
+      "hoop_x": 617,
       "hoop_y": 372,
       "platform_y": 300,
       "offset": -66,
@@ -8520,6 +8851,29 @@
     },
     {
       "hoop_x": 622,
+      "hoop_y": 393,
+      "platform_y": 358,
+      "offset": -35,
+      "target_y": 358,
+      "clamped": 0,
+      "direction": "down",
+      "required_direction": "down",
+      "perturbation": 0,
+      "lives_diff": null,
+      "ball_apex_y": 104,
+      "ball_x_at_rim_height": 607,
+      "ball_landing_x": 671,
+      "window_w": 960,
+      "window_h": 572,
+      "score_before_int": 8,
+      "score_after_int": 10,
+      "score_increment": 2,
+      "predicted_offset": -35,
+      "code_commit": "8b234e094ec6-dirty.87ff83f2",
+      "predictor_kind": "physics"
+    },
+    {
+      "hoop_x": 622,
       "hoop_y": 401,
       "platform_y": 491,
       "offset": 87,
@@ -8865,6 +9219,29 @@
     },
     {
       "hoop_x": 627,
+      "hoop_y": 401,
+      "platform_y": 434,
+      "offset": 33,
+      "target_y": 434,
+      "clamped": 0,
+      "direction": "down",
+      "required_direction": "down",
+      "perturbation": 0,
+      "lives_diff": null,
+      "ball_apex_y": 173,
+      "ball_x_at_rim_height": 591,
+      "ball_landing_x": 682,
+      "window_w": 960,
+      "window_h": 572,
+      "score_before_int": 42,
+      "score_after_int": null,
+      "score_increment": null,
+      "predicted_offset": 33,
+      "code_commit": "8b234e094ec6-dirty.87ff83f2",
+      "predictor_kind": "physics"
+    },
+    {
+      "hoop_x": 627,
       "hoop_y": 402,
       "platform_y": 364,
       "offset": -71,
@@ -9003,6 +9380,29 @@
     },
     {
       "hoop_x": 629,
+      "hoop_y": 407,
+      "platform_y": 363,
+      "offset": -44,
+      "target_y": 363,
+      "clamped": 0,
+      "direction": "down",
+      "required_direction": "down",
+      "perturbation": 0,
+      "lives_diff": null,
+      "ball_apex_y": 110,
+      "ball_x_at_rim_height": 601,
+      "ball_landing_x": 642,
+      "window_w": 960,
+      "window_h": 572,
+      "score_before_int": 6,
+      "score_after_int": 8,
+      "score_increment": 2,
+      "predicted_offset": -44,
+      "code_commit": "8b234e094ec6-dirty.87ff83f2",
+      "predictor_kind": "physics"
+    },
+    {
+      "hoop_x": 629,
       "hoop_y": 531,
       "platform_y": 486,
       "offset": -48,
@@ -9069,6 +9469,29 @@
       "predicted_offset": -32,
       "code_commit": "d81cbfa1e435",
       "predictor_kind": "make_prob"
+    },
+    {
+      "hoop_x": 630,
+      "hoop_y": 357,
+      "platform_y": 313,
+      "offset": -44,
+      "target_y": 313,
+      "clamped": 0,
+      "direction": "down",
+      "required_direction": "down",
+      "perturbation": 0,
+      "lives_diff": null,
+      "ball_apex_y": 56,
+      "ball_x_at_rim_height": 613,
+      "ball_landing_x": 598,
+      "window_w": 960,
+      "window_h": 572,
+      "score_before_int": null,
+      "score_after_int": null,
+      "score_increment": null,
+      "predicted_offset": -44,
+      "code_commit": "8b234e094ec6-dirty.87ff83f2",
+      "predictor_kind": "physics"
     },
     {
       "hoop_x": 631,
@@ -10636,6 +11059,29 @@
     },
     {
       "hoop_x": 642,
+      "hoop_y": 461,
+      "platform_y": 505,
+      "offset": 44,
+      "target_y": 505,
+      "clamped": 0,
+      "direction": "up",
+      "required_direction": "up",
+      "perturbation": 0,
+      "lives_diff": null,
+      "ball_apex_y": 178,
+      "ball_x_at_rim_height": 679,
+      "ball_landing_x": 641,
+      "window_w": 960,
+      "window_h": 572,
+      "score_before_int": null,
+      "score_after_int": 42,
+      "score_increment": 2,
+      "predicted_offset": 44,
+      "code_commit": "8b234e094ec6-dirty.87ff83f2",
+      "predictor_kind": "physics"
+    },
+    {
+      "hoop_x": 642,
       "hoop_y": 527,
       "platform_y": 497,
       "offset": -26,
@@ -11648,6 +12094,29 @@
     },
     {
       "hoop_x": 650,
+      "hoop_y": 370,
+      "platform_y": 302,
+      "offset": -68,
+      "target_y": 302,
+      "clamped": 0,
+      "direction": "down",
+      "required_direction": "down",
+      "perturbation": 0,
+      "lives_diff": null,
+      "ball_apex_y": 43,
+      "ball_x_at_rim_height": 652,
+      "ball_landing_x": 705,
+      "window_w": 960,
+      "window_h": 572,
+      "score_before_int": 18,
+      "score_after_int": 20,
+      "score_increment": 2,
+      "predicted_offset": -68,
+      "code_commit": "8b234e094ec6-dirty.87ff83f2",
+      "predictor_kind": "physics"
+    },
+    {
+      "hoop_x": 650,
       "hoop_y": 371,
       "platform_y": 313,
       "offset": -51,
@@ -11875,6 +12344,29 @@
       "predicted_offset": 1,
       "code_commit": "a1d12d414ec9-dirty",
       "predictor_kind": "gp"
+    },
+    {
+      "hoop_x": 652,
+      "hoop_y": 476,
+      "platform_y": 510,
+      "offset": 34,
+      "target_y": 510,
+      "clamped": 0,
+      "direction": "up",
+      "required_direction": "up",
+      "perturbation": 0,
+      "lives_diff": null,
+      "ball_apex_y": 194,
+      "ball_x_at_rim_height": 789,
+      "ball_landing_x": 219,
+      "window_w": 960,
+      "window_h": 572,
+      "score_before_int": 38,
+      "score_after_int": 40,
+      "score_increment": 2,
+      "predicted_offset": 34,
+      "code_commit": "8b234e094ec6-dirty.87ff83f2",
+      "predictor_kind": "physics"
     },
     {
       "hoop_x": 653,
@@ -12268,6 +12760,52 @@
       "predictor_kind": "trajectory_gp"
     },
     {
+      "hoop_x": 657,
+      "hoop_y": 353,
+      "platform_y": 335,
+      "offset": -18,
+      "target_y": 335,
+      "clamped": 0,
+      "direction": "up",
+      "required_direction": "up",
+      "perturbation": 0,
+      "lives_diff": null,
+      "ball_apex_y": 35,
+      "ball_x_at_rim_height": 222,
+      "ball_landing_x": 605,
+      "window_w": 960,
+      "window_h": 572,
+      "score_before_int": null,
+      "score_after_int": 46,
+      "score_increment": 3,
+      "predicted_offset": -18,
+      "code_commit": "8b234e094ec6-dirty.87ff83f2",
+      "predictor_kind": "physics"
+    },
+    {
+      "hoop_x": 657,
+      "hoop_y": 448,
+      "platform_y": 358,
+      "offset": -90,
+      "target_y": 358,
+      "clamped": 0,
+      "direction": "down",
+      "required_direction": "down",
+      "perturbation": 0,
+      "lives_diff": null,
+      "ball_apex_y": 104,
+      "ball_x_at_rim_height": 619,
+      "ball_landing_x": 665,
+      "window_w": 960,
+      "window_h": 572,
+      "score_before_int": 12,
+      "score_after_int": null,
+      "score_increment": null,
+      "predicted_offset": -90,
+      "code_commit": "8b234e094ec6-dirty.87ff83f2",
+      "predictor_kind": "physics"
+    },
+    {
       "hoop_x": 658,
       "hoop_y": 323,
       "platform_y": 325,
@@ -12496,6 +13034,29 @@
       "predicted_offset": -28,
       "code_commit": "bd2a0f43185b-dirty",
       "predictor_kind": "trajectory_gp"
+    },
+    {
+      "hoop_x": 660,
+      "hoop_y": 250,
+      "platform_y": 360,
+      "offset": 110,
+      "target_y": 360,
+      "clamped": 0,
+      "direction": "up",
+      "required_direction": "up",
+      "perturbation": 0,
+      "lives_diff": null,
+      "ball_apex_y": 44,
+      "ball_x_at_rim_height": 598,
+      "ball_landing_x": 669,
+      "window_w": 960,
+      "window_h": 572,
+      "score_before_int": 46,
+      "score_after_int": 48,
+      "score_increment": 2,
+      "predicted_offset": 110,
+      "code_commit": "8b234e094ec6-dirty.87ff83f2",
+      "predictor_kind": "physics"
     },
     {
       "hoop_x": 660,
@@ -13051,6 +13612,29 @@
     },
     {
       "hoop_x": 665,
+      "hoop_y": 442,
+      "platform_y": 455,
+      "offset": 13,
+      "target_y": 455,
+      "clamped": 0,
+      "direction": "up",
+      "required_direction": "up",
+      "perturbation": 0,
+      "lives_diff": null,
+      "ball_apex_y": 116,
+      "ball_x_at_rim_height": 630,
+      "ball_landing_x": 698,
+      "window_w": 960,
+      "window_h": 572,
+      "score_before_int": null,
+      "score_after_int": 15,
+      "score_increment": 2,
+      "predicted_offset": 13,
+      "code_commit": "8b234e094ec6-dirty.87ff83f2",
+      "predictor_kind": "physics"
+    },
+    {
+      "hoop_x": 665,
       "hoop_y": 445,
       "platform_y": 482,
       "offset": 42,
@@ -13166,6 +13750,29 @@
     },
     {
       "hoop_x": 666,
+      "hoop_y": 331,
+      "platform_y": 309,
+      "offset": -22,
+      "target_y": 309,
+      "clamped": 0,
+      "direction": "down",
+      "required_direction": "down",
+      "perturbation": 0,
+      "lives_diff": null,
+      "ball_apex_y": 49,
+      "ball_x_at_rim_height": 221,
+      "ball_landing_x": 713,
+      "window_w": 960,
+      "window_h": 572,
+      "score_before_int": 2,
+      "score_after_int": 27,
+      "score_increment": 3,
+      "predicted_offset": -22,
+      "code_commit": "8b234e094ec6-dirty.87ff83f2",
+      "predictor_kind": "physics"
+    },
+    {
+      "hoop_x": 666,
       "hoop_y": 347,
       "platform_y": 466,
       "offset": 126,
@@ -13255,6 +13862,52 @@
       "predicted_offset": -60,
       "code_commit": "a813b20fc220-dirty",
       "predictor_kind": "make_prob"
+    },
+    {
+      "hoop_x": 667,
+      "hoop_y": 410,
+      "platform_y": 320,
+      "offset": -90,
+      "target_y": 320,
+      "clamped": 0,
+      "direction": "up",
+      "required_direction": "up",
+      "perturbation": 0,
+      "lives_diff": null,
+      "ball_apex_y": 36,
+      "ball_x_at_rim_height": 223,
+      "ball_landing_x": 605,
+      "window_w": 960,
+      "window_h": 572,
+      "score_before_int": 20,
+      "score_after_int": 21,
+      "score_increment": 1,
+      "predicted_offset": -90,
+      "code_commit": "8b234e094ec6-dirty.87ff83f2",
+      "predictor_kind": "physics"
+    },
+    {
+      "hoop_x": 667,
+      "hoop_y": 551,
+      "platform_y": 504,
+      "offset": -47,
+      "target_y": 504,
+      "clamped": 0,
+      "direction": "up",
+      "required_direction": "up",
+      "perturbation": 0,
+      "lives_diff": null,
+      "ball_apex_y": 179,
+      "ball_x_at_rim_height": null,
+      "ball_landing_x": 767,
+      "window_w": 960,
+      "window_h": 572,
+      "score_before_int": 0,
+      "score_after_int": 52,
+      "score_increment": 2,
+      "predicted_offset": -47,
+      "code_commit": "8b234e094ec6-dirty.87ff83f2",
+      "predictor_kind": "physics"
     },
     {
       "hoop_x": 668,
@@ -13879,6 +14532,29 @@
     },
     {
       "hoop_x": 673,
+      "hoop_y": 371,
+      "platform_y": 400,
+      "offset": 29,
+      "target_y": 400,
+      "clamped": 0,
+      "direction": "down",
+      "required_direction": "down",
+      "perturbation": 0,
+      "lives_diff": null,
+      "ball_apex_y": 143,
+      "ball_x_at_rim_height": 633,
+      "ball_landing_x": 707,
+      "window_w": 960,
+      "window_h": 572,
+      "score_before_int": 48,
+      "score_after_int": 50,
+      "score_increment": 2,
+      "predicted_offset": 29,
+      "code_commit": "8b234e094ec6-dirty.87ff83f2",
+      "predictor_kind": "physics"
+    },
+    {
+      "hoop_x": 673,
       "hoop_y": 427,
       "platform_y": 440,
       "offset": 25,
@@ -14060,6 +14736,29 @@
       "predicted_offset": -25,
       "code_commit": "99dd4af2bd71",
       "predictor_kind": "trajectory_gp"
+    },
+    {
+      "hoop_x": 675,
+      "hoop_y": 390,
+      "platform_y": 294,
+      "offset": -96,
+      "target_y": 294,
+      "clamped": 0,
+      "direction": "down",
+      "required_direction": "down",
+      "perturbation": 0,
+      "lives_diff": null,
+      "ball_apex_y": 38,
+      "ball_x_at_rim_height": 742,
+      "ball_landing_x": 766,
+      "window_w": 960,
+      "window_h": 572,
+      "score_before_int": 10,
+      "score_after_int": 12,
+      "score_increment": 2,
+      "predicted_offset": -96,
+      "code_commit": "8b234e094ec6-dirty.87ff83f2",
+      "predictor_kind": "physics"
     },
     {
       "hoop_x": 675,
@@ -14267,6 +14966,29 @@
       "predicted_offset": null,
       "code_commit": null,
       "predictor_kind": null
+    },
+    {
+      "hoop_x": 676,
+      "hoop_y": 560,
+      "platform_y": 498,
+      "offset": -62,
+      "target_y": 498,
+      "clamped": 0,
+      "direction": "up",
+      "required_direction": "up",
+      "perturbation": 0,
+      "lives_diff": null,
+      "ball_apex_y": 165,
+      "ball_x_at_rim_height": 640,
+      "ball_landing_x": 213,
+      "window_w": 960,
+      "window_h": 572,
+      "score_before_int": 36,
+      "score_after_int": 38,
+      "score_increment": 2,
+      "predicted_offset": -62,
+      "code_commit": "8b234e094ec6-dirty.87ff83f2",
+      "predictor_kind": "physics"
     },
     {
       "hoop_x": 677,
@@ -17351,6 +18073,29 @@
       "predictor_kind": "make_prob"
     },
     {
+      "hoop_x": 707,
+      "hoop_y": 558,
+      "platform_y": 508,
+      "offset": -50,
+      "target_y": 508,
+      "clamped": 0,
+      "direction": "up",
+      "required_direction": "up",
+      "perturbation": 0,
+      "lives_diff": null,
+      "ball_apex_y": 188,
+      "ball_x_at_rim_height": 689,
+      "ball_landing_x": 637,
+      "window_w": 960,
+      "window_h": 572,
+      "score_before_int": 27,
+      "score_after_int": 29,
+      "score_increment": 2,
+      "predicted_offset": -50,
+      "code_commit": "8b234e094ec6-dirty.87ff83f2",
+      "predictor_kind": "physics"
+    },
+    {
       "hoop_x": 708,
       "hoop_y": 442,
       "platform_y": 444,
@@ -20319,6 +21064,29 @@
     },
     {
       "hoop_x": 719,
+      "hoop_y": 514,
+      "platform_y": 401,
+      "offset": -113,
+      "target_y": 401,
+      "clamped": 0,
+      "direction": "down",
+      "required_direction": "down",
+      "perturbation": 0,
+      "lives_diff": null,
+      "ball_apex_y": 146,
+      "ball_x_at_rim_height": 703,
+      "ball_landing_x": 211,
+      "window_w": 960,
+      "window_h": 572,
+      "score_before_int": 22,
+      "score_after_int": null,
+      "score_increment": null,
+      "predicted_offset": -113,
+      "code_commit": "8b234e094ec6-dirty.87ff83f2",
+      "predictor_kind": "physics"
+    },
+    {
+      "hoop_x": 719,
       "hoop_y": 517,
       "platform_y": 500,
       "offset": -22,
@@ -21814,6 +22582,29 @@
     },
     {
       "hoop_x": 734,
+      "hoop_y": 496,
+      "platform_y": 432,
+      "offset": -64,
+      "target_y": 432,
+      "clamped": 0,
+      "direction": "up",
+      "required_direction": "up",
+      "perturbation": 0,
+      "lives_diff": null,
+      "ball_apex_y": 94,
+      "ball_x_at_rim_height": 709,
+      "ball_landing_x": 704,
+      "window_w": 960,
+      "window_h": 572,
+      "score_before_int": 527,
+      "score_after_int": null,
+      "score_increment": null,
+      "predicted_offset": -64,
+      "code_commit": "8b234e094ec6-dirty.87ff83f2",
+      "predictor_kind": "physics"
+    },
+    {
+      "hoop_x": 734,
       "hoop_y": 535,
       "platform_y": 503,
       "offset": -37,
@@ -22041,6 +22832,29 @@
       "predicted_offset": -42,
       "code_commit": "61d9efa1499f-dirty.09446c25",
       "predictor_kind": "make_prob"
+    },
+    {
+      "hoop_x": 737,
+      "hoop_y": 459,
+      "platform_y": 294,
+      "offset": -165,
+      "target_y": 294,
+      "clamped": 0,
+      "direction": "up",
+      "required_direction": "up",
+      "perturbation": 0,
+      "lives_diff": null,
+      "ball_apex_y": 38,
+      "ball_x_at_rim_height": 699,
+      "ball_landing_x": 646,
+      "window_w": 960,
+      "window_h": 572,
+      "score_before_int": 15,
+      "score_after_int": 17,
+      "score_increment": 2,
+      "predicted_offset": -165,
+      "code_commit": "8b234e094ec6-dirty.87ff83f2",
+      "predictor_kind": "physics"
     },
     {
       "hoop_x": 737,
@@ -22339,6 +23153,29 @@
       "score_increment": 1,
       "predicted_offset": -253,
       "code_commit": "61bbbdb08f2f-dirty.87ff83f2",
+      "predictor_kind": "physics"
+    },
+    {
+      "hoop_x": 743,
+      "hoop_y": 507,
+      "platform_y": 402,
+      "offset": -78,
+      "target_y": 429,
+      "clamped": 0,
+      "direction": "down",
+      "required_direction": "up",
+      "perturbation": 0,
+      "lives_diff": null,
+      "ball_apex_y": 167,
+      "ball_x_at_rim_height": 663,
+      "ball_landing_x": 621,
+      "window_w": 960,
+      "window_h": 572,
+      "score_before_int": null,
+      "score_after_int": 55,
+      "score_increment": -473,
+      "predicted_offset": -78,
+      "code_commit": "8b234e094ec6-dirty.87ff83f2",
       "predictor_kind": "physics"
     },
     {
@@ -22691,8 +23528,8 @@
     {
       "required_direction": "down",
       "region": "band",
-      "shots": 219,
-      "makes": 124
+      "shots": 227,
+      "makes": 132
     },
     {
       "required_direction": "down",
@@ -22703,26 +23540,26 @@
     {
       "required_direction": "down",
       "region": "mid_far",
-      "shots": 89,
-      "makes": 54
+      "shots": 95,
+      "makes": 60
     },
     {
       "required_direction": "up",
       "region": "band",
-      "shots": 327,
-      "makes": 102
+      "shots": 332,
+      "makes": 107
     },
     {
       "required_direction": "up",
       "region": "low",
-      "shots": 149,
-      "makes": 10
+      "shots": 152,
+      "makes": 13
     },
     {
       "required_direction": "up",
       "region": "mid_far",
-      "shots": 355,
-      "makes": 281
+      "shots": 367,
+      "makes": 290
     }
   ]
 }
